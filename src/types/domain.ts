@@ -128,6 +128,8 @@ export interface OnboardingState {
   published: boolean;
 }
 
+export type SalonAudience = 'homme' | 'dame' | 'enfant';
+
 export interface Establishment {
   id: string;
   organizationId: string;
@@ -141,6 +143,8 @@ export interface Establishment {
   city: string;
   country: string;
   imageUrl?: string;
+  audiences?: SalonAudience[];
+  serviceCategories?: string[];
   rating: number;
   reviewCount: number;
   seatCount: number;
@@ -347,6 +351,7 @@ export interface MarketplaceOrderItem {
   productName: string;
   establishmentId: string;
   establishmentName: string;
+  vendorUnitPriceXof?: number;
   unitPriceXof: number;
   qty: number;
   lineTotalXof: number;
@@ -463,6 +468,82 @@ export interface PlatformSettings {
   maintenanceMode: boolean;
 }
 
+export interface CmsFeatureCard {
+  id: string;
+  title: string;
+  description: string;
+  active: boolean;
+}
+
+export interface CmsTestimonial {
+  id: string;
+  author: string;
+  role: string;
+  quote: string;
+  rating: number;
+  visible: boolean;
+}
+
+export interface CmsArticle {
+  id: string;
+  title: string;
+  summary: string;
+  body?: string;
+  tag: string;
+  authorName?: string;
+  readTimeMin?: number;
+  publishedAt: string;
+  imageUrl?: string;
+  featured?: boolean;
+  published: boolean;
+}
+
+export interface CmsRevenuePillar {
+  id: string;
+  title: string;
+  description: string;
+  badge?: string;
+  active: boolean;
+}
+
+export interface SiteCmsContent {
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementCta: string;
+  heroEyebrow: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroImageUrl: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  visionTitle: string;
+  visionBody: string;
+  features: CmsFeatureCard[];
+  testimonialsTitle: string;
+  testimonials: CmsTestimonial[];
+  newsTitle: string;
+  editorialTitle?: string;
+  editorialSubtitle?: string;
+  articles: CmsArticle[];
+  businessModelTitle?: string;
+  businessModelSubtitle?: string;
+  revenuePillars?: CmsRevenuePillar[];
+  ambitionTitle?: string;
+  ambitionBody?: string;
+  ambitionTagline?: string;
+  ambitionCta?: string;
+  updatedAt: string;
+}
+
+export interface CustomerPreferences {
+  fullName: string;
+  phone: string;
+  email: string;
+  address: string;
+  favoriteSalonIds: string[];
+  favoriteProductIds: string[];
+}
+
 export interface HairyCutDatabase {
   users: UserAccount[];
   organizations: Organization[];
@@ -487,10 +568,12 @@ export interface HairyCutDatabase {
   platformSettings: PlatformSettings;
   idempotencyKeys: string[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
+  cms?: SiteCmsContent;
+  customerPreferences?: CustomerPreferences;
 }
 
 export type AppUniverse = 'public' | 'customer' | 'salon' | 'superadmin';
-export type PublicTab = 'home' | 'salons' | 'boutique' | 'salon_detail';
+export type PublicTab = 'home' | 'salons' | 'boutique' | 'salon_detail' | 'editorial' | 'editorial_detail';
 export type SalonNavSection =
   | 'overview'
   | 'pos'
@@ -511,6 +594,7 @@ export type AdminNavSection =
   | 'plans'
   | 'payments'
   | 'marketplace'
+  | 'cms'
   | 'support'
   | 'audit'
   | 'settings';

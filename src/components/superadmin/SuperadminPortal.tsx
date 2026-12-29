@@ -17,11 +17,13 @@ import {
   Database,
   RefreshCw,
   LogOut,
+  FileText,
 } from 'lucide-react';
 import type {
   AdminNavSection,
   AppUniverse,
   HairyCutDatabase,
+  OrderStatus,
 } from '../../types/domain';
 import { formatDateTimeFr, formatXof } from '../../utils/format';
 import {
@@ -30,15 +32,20 @@ import {
   LABEL_CLASS,
   MotionButton,
   PageTransition,
+  SafeImage,
 } from '../ui/MotionPrimitives';
 import {
+  approveSalonPublication,
+  computeMarketplacePrice,
   moderateMarketplaceProduct,
   reviewSubscriptionPayment,
   toggleOrganizationSuspension,
   updateSubscriptionPlan,
+  webmasterUpdateOrderStatus,
 } from '../../services/hairycutStore';
 import { fetchNeonSummary, pushNeonState, type NeonSummary } from '../../services/neonSync';
 import { BrandLogo } from '../shared/BrandLogo';
+import { SuperadminCmsPanel } from './SuperadminCmsPanel';
 
 const ADMIN_NAV: { id: AdminNavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Vue globale', icon: LayoutDashboard },
@@ -47,6 +54,7 @@ const ADMIN_NAV: { id: AdminNavSection; label: string; icon: React.ComponentType
   { id: 'plans', label: 'Plans SaaS', icon: Layers },
   { id: 'payments', label: 'Paiements', icon: CreditCard },
   { id: 'marketplace', label: 'Modération Boutique', icon: ShoppingBag },
+  { id: 'cms', label: 'CMS Site Public', icon: FileText },
   { id: 'support', label: 'Support', icon: LifeBuoy },
   { id: 'audit', label: 'Audit Logs', icon: ScrollText },
   { id: 'settings', label: 'Paramètres globaux', icon: Settings },
@@ -108,6 +116,7 @@ export function SuperadminPortal({
     }
   }
   const [auditQuery, setAuditQuery] = useState('');
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
 
   const activeOrgs = db.organizations.filter((o) => o.status === 'active').length;
   const pendingPayments = db.paymentRequests.filter((r) => r.status === 'pending').length;
@@ -256,29 +265,77 @@ export function SuperadminPortal({
 
             {section === 'salons' && (
               <div className="space-y-4">
-                {db.organizations.map((org) => (
-                  <ElevatedCard key={org.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-                        Plan : {org.subscriptionPlanId} · Abonnement : {org.subscriptionStatus} · Statut : {org.status}
-                      </p>
-                      <h3 className="mt-1 text-base font-bold">{org.name}</h3>
-                      <p className="text-xs text-[#71717A] mt-0.5">
-                        {db.establishments.filter((e) => e.organizationId === org.id).map((e) => e.name).join(' · ')}
-                      </p>
-                    </div>
-                    <MotionButton
-                      variant={org.status === 'active' ? 'danger' : 'accent'}
-                      size="sm"
-                      onClick={() => {
-                        onUpdateDb(toggleOrganizationSuspension(db, org.id, 'Décision administrative'));
-                        onNotify(`Statut de ${org.name} mis à jour.`, 'info');
-                      }}
-                    >
-                      {org.status === 'active' ? 'Suspendre' : 'Réactiver'}
-                    </MotionButton>
-                  </ElevatedCard>
-                ))}
+                {db.organizations.map((org) => {
+                  const orgEsts = db.establishments.filter((e) => e.organizationId === org.id);
+                  const renewDate = org.subscriptionRenewsAt ? org.subscriptionRenewsAt.slice(0, 10) : '—';
+                  const daysLeft = org.subscriptionRenewsAt
+                    ? Math.ceil((new Date(org.subscriptionRenewsAt).getTime() - Date.now()) / 86400_000)
+                    : null;
+                  return (
+                    <ElevatedCard key={org.id} className="p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                            Plan : <strong>{org.subscriptionPlanId}</strong> · Abonnement : {org.subscriptionStatus}
+                            {daysLeft !== null && (
+                              <span className={daysLeft <= 7 ? ' text-[#D97706] font-semibold' : ''}>
+                                {' '}· Échéance {renewDate} ({daysLeft >= 0 ? `J-${daysLeft}` : 'Expiré'})
+                              </span>
+                            )}
+                            {' · '}Statut : <strong>{org.status}</strong>
+                          </p>
+                          <h3 className="mt-1 text-base font-bold">{org.name}</h3>
+                        </div>
+                        <MotionButton
+                          variant={org.status === 'active' ? 'danger' : 'accent'}
+                          size="sm"
+                          onClick={() => {
+                            onUpdateDb(toggleOrganizationSuspension(db, org.id, 'Décision administrative'));
+                            onNotify(`Statut de ${org.name} mis à jour.`, 'info');
+                          }}
+                        >
+                          {org.status === 'active' ? 'Suspendre' : 'Réactiver'}
+                        </MotionButton>
+                      </div>
+
+                      <div className="space-y-2 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                        {orgEsts.map((est) => (
+                          <div
+                            key={est.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] text-xs"
+                          >
+                            <div>
+                              <span className="font-semibold text-sm text-[#0A0A0A] dark:text-white">{est.name}</span>
+                              <span className="ml-2 text-[#71717A]">
+                                {est.commune} · {est.seatCount} chaises ·{' '}
+                                <strong className={est.isPublished ? 'text-[#16A34A]' : 'text-[#D97706]'}>
+                                  {est.isPublished ? 'Validé & publié' : 'En attente de validation'}
+                                </strong>
+                              </span>
+                            </div>
+                            <MotionButton
+                              variant={est.isPublished ? 'secondary' : 'accent'}
+                              size="sm"
+                              onClick={() => {
+                                onUpdateDb(
+                                  approveSalonPublication(db, est.id, !est.isPublished, adminEmail || 'Webmaster')
+                                );
+                                onNotify(
+                                  est.isPublished
+                                    ? `${est.name} retiré du site public.`
+                                    : `${est.name} validé et publié.`,
+                                  'success'
+                                );
+                              }}
+                            >
+                              {est.isPublished ? 'Retirer du public' : 'Valider & publier'}
+                            </MotionButton>
+                          </div>
+                        ))}
+                      </div>
+                    </ElevatedCard>
+                  );
+                })}
               </div>
             )}
 
@@ -401,44 +458,218 @@ export function SuperadminPortal({
             )}
 
             {section === 'marketplace' && (
-              <div className="space-y-4">
-                {db.products.map((prod) => {
-                  const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
-                  return (
-                    <ElevatedCard key={prod.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-                          {vendor?.name} · {prod.category} · Statut : {prod.moderationStatus}
-                        </p>
-                        <h3 className="mt-1 font-bold">{prod.name}</h3>
-                        <p className="text-xs font-mono">{formatXof(prod.priceXof)} · Stock {prod.stockQty}</p>
-                      </div>
-                      <div className="flex gap-2">
-                        <MotionButton
-                          variant="accent"
-                          size="sm"
-                          onClick={() => {
-                            onUpdateDb(moderateMarketplaceProduct(db, prod.id, 'approved'));
-                            onNotify(`${prod.name} approuvé.`, 'success');
-                          }}
-                        >
-                          Approuver
-                        </MotionButton>
-                        <MotionButton
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            onUpdateDb(moderateMarketplaceProduct(db, prod.id, 'suspended', 'Vérification qualité'));
-                            onNotify(`${prod.name} suspendu.`, 'info');
-                          }}
-                        >
-                          Suspendre
-                        </MotionButton>
-                      </div>
+              <div className="space-y-8">
+                {/* 1. Product validation queue & catalog */}
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-bold">Validation des produits soumis ({pendingProducts} en attente)</h2>
+                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        Tout produit approuvé apparaît immédiatement dans la boutique publique avec une majoration de +{db.platformSettings.marketplaceCommissionRate}%.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4">
+                    {[...db.products]
+                      .sort((a, b) => (a.moderationStatus === 'pending' ? -1 : b.moderationStatus === 'pending' ? 1 : 0))
+                      .map((prod) => {
+                        const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
+                        const pricing = computeMarketplacePrice(
+                          prod.promoPriceXof ?? prod.priceXof,
+                          db.platformSettings.marketplaceCommissionRate
+                        );
+                        const statusText =
+                          prod.moderationStatus === 'pending'
+                            ? 'En attente de validation'
+                            : prod.moderationStatus === 'approved'
+                            ? 'Validé & en ligne'
+                            : prod.moderationStatus === 'rejected'
+                            ? 'Refusé'
+                            : 'Suspendu';
+                        const statusColor =
+                          prod.moderationStatus === 'pending'
+                            ? 'text-[#D97706]'
+                            : prod.moderationStatus === 'approved'
+                            ? 'text-[#16A34A]'
+                            : 'text-[#E11D48]';
+                        return (
+                          <ElevatedCard key={prod.id} className="p-5 flex flex-col lg:flex-row gap-5">
+                            <div className="w-full lg:w-36 h-32 rounded-xl overflow-hidden bg-[#F4F4F5] dark:bg-[#141414] shrink-0 border border-[#E4E4E7] dark:border-[#27272A]">
+                              <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
+                            </div>
+                            <div className="flex-1 min-w-0 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="text-[#52525B] dark:text-[#A1A1AA]">
+                                  <strong>{vendor?.name ?? 'Salon'}</strong> · {vendor?.commune ?? 'Abidjan'} · {prod.category} · Stock {prod.stockQty}
+                                </span>
+                                <span className={`font-semibold ${statusColor}`}>{statusText}</span>
+                              </div>
+                              <h3 className="text-base font-bold">{prod.name}</h3>
+                              <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                                {prod.description}
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 text-xs font-mono tabular-nums">
+                                <div className="p-2.5 rounded-lg bg-[#F4F4F5] dark:bg-[#141414]">
+                                  <span className="block text-[10px] font-sans text-[#71717A]">Prix salon (à reverser)</span>
+                                  <strong>{formatXof(pricing.vendorPriceXof)}</strong>
+                                </div>
+                                <div className="p-2.5 rounded-lg bg-[#0070F3]/10">
+                                  <span className="block text-[10px] font-sans text-[#0070F3]">Marge webmaster (+{pricing.markupPercent}%)</span>
+                                  <strong className="text-[#0070F3]">{formatXof(pricing.markupXof)}</strong>
+                                </div>
+                                <div className="p-2.5 rounded-lg bg-[#16A34A]/10">
+                                  <span className="block text-[10px] font-sans text-[#16A34A]">Prix public boutique</span>
+                                  <strong className="text-[#16A34A]">{formatXof(pricing.publicPriceXof)}</strong>
+                                </div>
+                              </div>
+                              {prod.rejectionReason && (
+                                <p className="text-xs text-[#E11D48]">Motif précédent : {prod.rejectionReason}</p>
+                              )}
+                            </div>
+                            <div className="flex flex-col justify-between gap-2 lg:w-56 shrink-0">
+                              <input
+                                value={rejectReasons[prod.id] ?? ''}
+                                onChange={(e) =>
+                                  setRejectReasons((prev) => ({ ...prev, [prod.id]: e.target.value }))
+                                }
+                                placeholder="Motif si refus / suspension..."
+                                className={`${INPUT_CLASS} py-2 text-xs`}
+                              />
+                              <div className="flex flex-wrap gap-2">
+                                <MotionButton
+                                  variant="accent"
+                                  size="sm"
+                                  className="flex-1"
+                                  onClick={() => {
+                                    onUpdateDb(moderateMarketplaceProduct(db, prod.id, 'approved'));
+                                    onNotify(`${prod.name} publié à ${formatXof(pricing.publicPriceXof)}.`, 'success');
+                                  }}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Valider
+                                </MotionButton>
+                                <MotionButton
+                                  variant="danger"
+                                  size="sm"
+                                  className="flex-1"
+                                  onClick={() => {
+                                    const reason = rejectReasons[prod.id]?.trim() || 'Non conforme aux critères boutique';
+                                    onUpdateDb(moderateMarketplaceProduct(db, prod.id, 'rejected', reason));
+                                    onNotify(`${prod.name} refusé.`, 'info');
+                                  }}
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  Refuser
+                                </MotionButton>
+                              </div>
+                            </div>
+                          </ElevatedCard>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* 2. Webmaster Cash-on-Delivery Order Coordination */}
+                <div className="space-y-4 pt-6 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                  <div>
+                    <h2 className="text-lg font-bold">Commandes Marketplace — Coordination Webmaster ({db.orders.length})</h2>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      Suivez la livraison et l’encaissement en espèces auprès des clients, puis reversez la part salon.
+                    </p>
+                  </div>
+
+                  {db.orders.length === 0 ? (
+                    <ElevatedCard interactive={false} className="p-6 text-sm text-[#71717A]">
+                      Aucune commande boutique pour le moment.
                     </ElevatedCard>
-                  );
-                })}
+                  ) : (
+                    <div className="space-y-3">
+                      {db.orders.map((order) => {
+                        const vendorNetTotal = order.subOrders.reduce((s, so) => s + so.vendorNetXof, 0);
+                        const currentStatus: OrderStatus = order.subOrders[0]?.status ?? 'pending';
+                        return (
+                          <ElevatedCard key={order.id} className="p-5 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                                  <span className="font-mono font-bold text-[#0A0A0A] dark:text-white">{order.reference}</span>
+                                  {' · '}
+                                  {order.customerName} ({order.customerPhone})
+                                  {' · '}
+                                  {order.paymentMethod === 'cash' ? 'Espèces à la livraison' : order.paymentMethod}
+                                </p>
+                                <p className="text-xs text-[#71717A] mt-0.5">
+                                  Adresse : {order.deliveryAddress} · {formatDateTimeFr(order.createdAt)}
+                                </p>
+                              </div>
+                              <span className="text-xs font-mono font-semibold text-[#0070F3]">
+                                Statut : {currentStatus} · Paiement : {order.paymentStatus === 'confirmed' ? 'Encaissé' : 'À encaisser'}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-[#52525B] dark:text-[#A1A1AA] space-y-1">
+                              {order.subOrders.map((so) => (
+                                <p key={so.id}>
+                                  <strong>{so.establishmentName}</strong> :{' '}
+                                  {so.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
+                                </p>
+                              ))}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                              <div className="p-2.5 rounded-lg bg-[#F4F4F5] dark:bg-[#141414]">
+                                <span className="block text-[10px] font-sans text-[#71717A]">Total à encaisser client</span>
+                                <strong>{formatXof(order.totalXof)}</strong>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-[#F4F4F5] dark:bg-[#141414]">
+                                <span className="block text-[10px] font-sans text-[#71717A]">Net à reverser aux salons</span>
+                                <strong>{formatXof(vendorNetTotal)}</strong>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-[#0070F3]/10">
+                                <span className="block text-[10px] font-sans text-[#0070F3]">Marge webmaster (+{db.platformSettings.marketplaceCommissionRate}%)</span>
+                                <strong className="text-[#0070F3]">{formatXof(order.platformCommissionXof)}</strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {(
+                                [
+                                  ['confirmed', 'Confirmer'],
+                                  ['preparing', 'En préparation'],
+                                  ['shipped', 'En livraison'],
+                                  ['delivered', 'Livré & encaissé'],
+                                ] as [OrderStatus, string][]
+                              ).map(([st, label]) => (
+                                <MotionButton
+                                  key={st}
+                                  size="sm"
+                                  variant={currentStatus === st ? 'accent' : 'secondary'}
+                                  onClick={() => {
+                                    onUpdateDb(webmasterUpdateOrderStatus(db, order.id, st, adminEmail || 'Webmaster'));
+                                    onNotify(`Commande ${order.reference} → ${label}.`, 'success');
+                                  }}
+                                >
+                                  {label}
+                                </MotionButton>
+                              ))}
+                            </div>
+                          </ElevatedCard>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
+            )}
+
+            {section === 'cms' && (
+              <SuperadminCmsPanel
+                db={db}
+                adminName={adminEmail || 'Webmaster'}
+                onUpdateDb={onUpdateDb}
+                onNotify={onNotify}
+              />
             )}
 
             {section === 'support' && (
@@ -521,11 +752,11 @@ export function SuperadminPortal({
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className={LABEL_CLASS}>Commission marketplace (%)</label>
+                      <label className={LABEL_CLASS}>Majoration / Marge webmaster boutique (%)</label>
                       <input
                         type="number"
                         min={0}
-                        max={40}
+                        max={100}
                         value={db.platformSettings.marketplaceCommissionRate}
                         onChange={(e) =>
                           onUpdateDb({

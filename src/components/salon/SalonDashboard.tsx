@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   CreditCard,
@@ -22,6 +22,10 @@ import {
   Plus,
   RotateCcw,
   Download,
+  Upload,
+  Trash2,
+  CheckCircle2,
+  Pencil,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -37,6 +41,7 @@ import type {
   EstablishmentRole,
   HairyCutDatabase,
   OrderStatus,
+  SalonAudience,
   SalonNavSection,
   SubscriptionPlanId,
 } from '../../types/domain';
@@ -50,30 +55,38 @@ import {
   ModalDialog,
   MotionButton,
   PageTransition,
+  SafeImage,
   SegmentedControl,
 } from '../ui/MotionPrimitives';
 import {
   adjustInventory,
+  computeMarketplacePrice,
   createAdditionalEstablishment,
   createCustomerRecord,
   createProductItem,
   createServiceItem,
   createStaffMember,
+  deleteProductItem,
   refundTicket,
+  sanitizeProductImageUrl,
   submitManualSubscriptionRequest,
   toggleServiceActive,
+  updateEstablishmentProfile,
+  updateProductItem,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
 } from '../../services/hairycutStore';
 import { SalonPosView } from './SalonPosView';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
+import { SalonOnboardingWizard } from './SalonOnboardingWizard';
 import { BrandLogo } from '../shared/BrandLogo';
 
 interface SalonDashboardProps {
   db: HairyCutDatabase;
   initialEstId?: string;
   initialOperatorId?: string;
+  initialSection?: SalonNavSection;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNavigateUniverse: (universe: AppUniverse) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
@@ -85,14 +98,14 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'pos', label: 'Sièges & Caisse', icon: CreditCard },
   { id: 'tickets', label: 'Tickets', icon: Receipt },
-  { id: 'calendar', label: 'Réservations', icon: Calendar },
+  { id: 'calendar', label: 'Booking & RDV', icon: Calendar },
   { id: 'services', label: 'Prestations', icon: Scissors },
   { id: 'customers', label: 'Clients', icon: Users },
   { id: 'team', label: 'Équipe', icon: UserCheck },
   { id: 'inventory', label: 'Stocks', icon: Package },
   { id: 'finance', label: 'Finances & Clôture', icon: Wallet },
   { id: 'boutique', label: 'Boutique & Ventes', icon: Store },
-  { id: 'onboarding', label: 'Onboarding', icon: CheckSquare },
+  { id: 'onboarding', label: 'Configuration (3 étapes)', icon: CheckSquare },
   { id: 'settings', label: 'Paramètres & Plan', icon: Settings },
 ];
 
@@ -100,19 +113,38 @@ export function SalonDashboard({
   db,
   initialEstId,
   initialOperatorId,
+  initialSection,
   onUpdateDb,
   onNavigateUniverse,
   onNotify,
   darkMode,
   onToggleTheme,
 }: SalonDashboardProps) {
-  const [section, setSection] = useState<SalonNavSection>('overview');
+  const [section, setSection] = useState<SalonNavSection>(initialSection ?? 'overview');
   const [period, setPeriod] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeEstId, setActiveEstId] = useState<string>(
     initialEstId ?? db.establishments[0]?.id ?? 'est_cocody'
   );
   const [activeOperatorId, setActiveOperatorId] = useState<string>(initialOperatorId ?? 'stf_1');
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+    }
+  }, [initialSection]);
+
+  useEffect(() => {
+    if (initialEstId) {
+      setActiveEstId(initialEstId);
+    }
+  }, [initialEstId]);
+
+  useEffect(() => {
+    if (initialOperatorId) {
+      setActiveOperatorId(initialOperatorId);
+    }
+  }, [initialOperatorId]);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinTargetStaffId, setPinTargetStaffId] = useState<string>('stf_1');
   const [pinInput, setPinInput] = useState('');
@@ -148,11 +180,14 @@ export function SalonDashboard({
   const [stockReason, setStockReason] = useState('Réassort fournisseur');
 
   const [newProductOpen, setNewProductOpen] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prdName, setPrdName] = useState('');
   const [prdCategory, setPrdCategory] = useState('Soins Cheveux');
   const [prdDesc, setPrdDesc] = useState('');
   const [prdPrice, setPrdPrice] = useState(8500);
   const [prdStock, setPrdStock] = useState(10);
+  const [prdImageUrl, setPrdImageUrl] = useState('');
+  const [prdImageError, setPrdImageError] = useState<string | null>(null);
   const [prdPublish, setPrdPublish] = useState(true);
 
   const [subPlanId, setSubPlanId] = useState<SubscriptionPlanId>('pro');
@@ -170,6 +205,49 @@ export function SalonDashboard({
     db.establishments.find((e) => e.id === activeEstId) ?? db.establishments[0];
   const organization = db.organizations.find((o) => o.id === establishment.organizationId);
   const currentPlan = db.plans.find((p) => p.id === organization?.subscriptionPlanId);
+
+  // Settings personalization form synced with active establishment
+  const [setName, setSetName] = useState(establishment.name);
+  const [setDesc, setSetDesc] = useState(establishment.description);
+  const [setPhone, setSetPhone] = useState(establishment.phone);
+  const [setEmail, setSetEmail] = useState(establishment.email);
+  const [setCommune, setSetCommune] = useState(establishment.commune);
+  const [setAddress, setSetAddress] = useState(establishment.address);
+  const [setSeatCount, setSetSeatCount] = useState(establishment.seatCount);
+  const [setAudiences, setSetAudiences] = useState<SalonAudience[]>(
+    establishment.audiences?.length ? establishment.audiences : ['homme', 'dame']
+  );
+  const [setPublished, setSetPublished] = useState(establishment.isPublished);
+  const [setCategories, setSetCategories] = useState<string[]>(() => {
+    if (establishment.serviceCategories?.length) return establishment.serviceCategories;
+    const fromServices = Array.from(
+      new Set(db.services.filter((s) => s.establishmentId === establishment.id).map((s) => s.category))
+    );
+    return fromServices.length > 0 ? fromServices : ['Coupes Homme', 'Barbe & Soins', 'Coiffure Dame'];
+  });
+  const [newSetCategory, setNewSetCategory] = useState('');
+
+  useEffect(() => {
+    setSetName(establishment.name);
+    setSetDesc(establishment.description);
+    setSetPhone(establishment.phone);
+    setSetEmail(establishment.email);
+    setSetCommune(establishment.commune);
+    setSetAddress(establishment.address);
+    setSetSeatCount(establishment.seatCount);
+    setSetAudiences(establishment.audiences?.length ? establishment.audiences : ['homme', 'dame']);
+    setSetPublished(establishment.isPublished);
+    const fromServices = Array.from(
+      new Set(db.services.filter((s) => s.establishmentId === establishment.id).map((s) => s.category))
+    );
+    setSetCategories(
+      establishment.serviceCategories?.length
+        ? establishment.serviceCategories
+        : fromServices.length > 0
+        ? fromServices
+        : ['Coupes Homme', 'Barbe & Soins', 'Coiffure Dame']
+    );
+  }, [establishment.id, establishment.name, establishment.description, establishment.phone, establishment.email, establishment.commune, establishment.address, establishment.seatCount, establishment.isPublished, establishment.audiences, establishment.serviceCategories, db.services]);
 
   const estStaff = useMemo(
     () => db.staff.filter((s) => s.establishmentId === establishment.id),
@@ -244,18 +322,35 @@ export function SalonDashboard({
     }));
   }, [paidTickets]);
 
-  const onboardingSteps = [
-    { key: 'infoCompleted', label: 'Informations du salon & adresse' },
-    { key: 'servicesCompleted', label: 'Catalogue des prestations & tarifs' },
-    { key: 'teamCompleted', label: 'Équipe & taux de commission' },
-    { key: 'hoursCompleted', label: "Horaires d'ouverture (Abidjan)" },
-    { key: 'cashCompleted', label: 'Configuration de la caisse initiale' },
-    { key: 'published', label: 'Publication sur la marketplace' },
-  ] as const;
+  const markupPercent = db.platformSettings.marketplaceCommissionRate;
+  const prdLivePricing = computeMarketplacePrice(prdPrice, markupPercent);
+  const prdPreviewSrc = sanitizeProductImageUrl(prdImageUrl);
 
-  const completedStepsCount = onboardingSteps.filter(
-    (st) => establishment.onboarding[st.key]
-  ).length;
+  function handleBoutiqueImageFile(e: React.ChangeEvent<HTMLInputElement>) {
+    setPrdImageError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
+      setPrdImageError('Format accepté : PNG, JPG ou WEBP uniquement.');
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      setPrdImageError('Image trop volumineuse (max 1,5 Mo).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const sanitized = sanitizeProductImageUrl(reader.result);
+        if (!sanitized) {
+          setPrdImageError('Image invalide ou trop lourde après encodage.');
+          return;
+        }
+        setPrdImageUrl(sanitized);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
 
   function handleSwitchEst(id: string) {
     setActiveEstId(id);
@@ -295,19 +390,12 @@ export function SalonDashboard({
     }
   }
 
-  function handleToggleOnboarding(key: keyof typeof establishment.onboarding) {
-    const nextVal = !establishment.onboarding[key];
-    onUpdateDb({
-      ...db,
-      establishments: db.establishments.map((e) =>
-        e.id === establishment.id
-          ? {
-              ...e,
-              isPublished: key === 'published' ? nextVal : e.isPublished,
-              onboarding: { ...e.onboarding, [key]: nextVal },
-            }
-          : e
-      ),
+  function handleToggleSetAudience(aud: SalonAudience) {
+    setSetAudiences((prev) => {
+      if (prev.includes(aud)) {
+        return prev.length === 1 ? prev : prev.filter((item) => item !== aud);
+      }
+      return [...prev, aud];
     });
   }
 
@@ -398,24 +486,15 @@ export function SalonDashboard({
             {activeOperator.fullName}
           </p>
         </button>
-        <div className="flex gap-2">
-          <MotionButton
-            variant="secondary"
-            size="sm"
-            className="flex-1"
-            onClick={() => onNavigateUniverse('public')}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Site public
-          </MotionButton>
-          <MotionButton
-            variant="secondary"
-            size="sm"
-            onClick={() => onNavigateUniverse('superadmin')}
-          >
-            Admin
-          </MotionButton>
-        </div>
+        <MotionButton
+          variant="secondary"
+          size="sm"
+          className="w-full"
+          onClick={() => onNavigateUniverse('public')}
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Site public
+        </MotionButton>
       </div>
     </div>
   );
@@ -894,35 +973,111 @@ export function SalonDashboard({
             {section === 'boutique' && (
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-lg font-bold">Mes produits &amp; sous-commandes vendeur</h2>
+                  <div>
+                    <h2 className="text-lg font-bold">Mes produits &amp; commandes boutique</h2>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+                      Chaque produit soumis est vérifié par le webmaster. Majoration publique : +{markupPercent}% (livraison &amp; encaissement espèces coordonnés par la plateforme).
+                    </p>
+                  </div>
                   <MotionButton variant="accent" onClick={() => setNewProductOpen(true)}>
                     <Plus className="w-4 h-4" />
-                    Nouveau produit boutique
+                    Soumettre un produit
                   </MotionButton>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {estProducts.map((p) => (
-                    <ElevatedCard key={p.id} className="p-5">
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-                        {p.category} · Modération : {p.moderationStatus}
-                      </p>
-                      <h3 className="mt-1 font-bold">{p.name}</h3>
-                      <p className="mt-1 font-mono font-bold tabular-nums">{formatXof(p.priceXof)}</p>
-                      <p className="text-xs text-[#71717A] mt-1">
-                        Stock : {p.stockQty} · {p.publishedToMarketplace ? 'Publié marketplace' : 'Interne salon'}
-                      </p>
-                    </ElevatedCard>
-                  ))}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {estProducts.map((p) => {
+                    const pricing = computeMarketplacePrice(p.promoPriceXof ?? p.priceXof, markupPercent);
+                    const statusLabel =
+                      p.moderationStatus === 'approved'
+                        ? 'En ligne'
+                        : p.moderationStatus === 'pending'
+                        ? 'En attente webmaster'
+                        : p.moderationStatus === 'rejected'
+                        ? 'Refusé'
+                        : 'Suspendu';
+                    const statusClass =
+                      p.moderationStatus === 'approved'
+                        ? 'text-[#16A34A]'
+                        : p.moderationStatus === 'pending'
+                        ? 'text-[#D97706]'
+                        : 'text-[#E11D48]';
+                    return (
+                      <ElevatedCard key={p.id} className="overflow-hidden flex flex-col">
+                        <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414] overflow-hidden">
+                          <SafeImage src={p.imageUrl} alt={p.name} className="w-full h-full" />
+                        </div>
+                        <div className="p-4 flex-1 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-[#71717A] truncate">{p.category}</span>
+                            <span className={`font-semibold shrink-0 ${statusClass}`}>{statusLabel}</span>
+                          </div>
+                          <h3 className="font-bold text-sm">{p.name}</h3>
+                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 flex-1">
+                            {p.description}
+                          </p>
+                          {p.rejectionReason && (
+                            <p className="text-[11px] text-[#E11D48]">Motif : {p.rejectionReason}</p>
+                          )}
+                          <div className="pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-1 text-xs font-mono tabular-nums">
+                            <div className="flex justify-between">
+                              <span className="text-[#71717A]">Prix salon</span>
+                              <span className="font-semibold">{formatXof(pricing.vendorPriceXof)}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-[#71717A]">Prix public (+{pricing.markupPercent}%)</span>
+                              <span className="font-bold text-[#0070F3]">{formatXof(pricing.publicPriceXof)}</span>
+                            </div>
+                            <p className="text-[11px] font-sans text-[#71717A] pt-0.5">
+                              Stock : {p.stockQty} · {p.publishedToMarketplace ? 'Boutique en ligne' : 'Vente comptoir'}
+                            </p>
+                            <div className="flex gap-2 pt-2 font-sans">
+                              <MotionButton
+                                variant="secondary"
+                                size="sm"
+                                className="flex-1"
+                                onClick={() => {
+                                  setEditingProductId(p.id);
+                                  setPrdName(p.name);
+                                  setPrdCategory(p.category);
+                                  setPrdDesc(p.description);
+                                  setPrdPrice(p.priceXof);
+                                  setPrdStock(p.stockQty);
+                                  setPrdImageUrl(p.imageUrl ?? '');
+                                  setPrdPublish(p.publishedToMarketplace);
+                                  setPrdImageError(null);
+                                  setNewProductOpen(true);
+                                }}
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Modifier
+                              </MotionButton>
+                              <MotionButton
+                                variant="danger"
+                                size="sm"
+                                onClick={() => {
+                                  onUpdateDb(deleteProductItem(db, p.id, establishment.id, activeOperator.fullName));
+                                  onNotify(`Produit « ${p.name} » supprimé.`, 'info');
+                                }}
+                                aria-label={`Supprimer ${p.name}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </MotionButton>
+                            </div>
+                          </div>
+                        </div>
+                      </ElevatedCard>
+                    );
+                  })}
                 </div>
 
                 <div className="space-y-3">
-                  <h3 className="text-base font-bold">Commandes marketplace à traiter ({vendorSubOrders.length})</h3>
+                  <h3 className="text-base font-bold">Commandes marketplace à préparer ({vendorSubOrders.length})</h3>
                   {vendorSubOrders.map(({ order, sub }) => (
                     <ElevatedCard key={sub.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
                         <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-                          {sub.reference} · Client : {order.customerName} · Net vendeur : {formatXof(sub.vendorNetXof)}
+                          {sub.reference} · Client : {order.customerName} · Net salon : {formatXof(sub.vendorNetXof)}
                         </p>
                         <p className="mt-1 text-sm font-semibold">
                           {sub.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
@@ -960,46 +1115,235 @@ export function SalonDashboard({
             )}
 
             {section === 'onboarding' && (
-              <ElevatedCard interactive={false} className="p-6 max-w-2xl space-y-5">
-                <div>
-                  <h2 className="text-xl font-bold">Assistant de configuration guidé</h2>
-                  <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] mt-1">
-                    Progression réelle : {completedStepsCount} / {onboardingSteps.length} étapes validées
-                  </p>
-                  <div className="mt-3 h-2.5 rounded-full bg-[#E4E4E7] dark:bg-[#27272A] overflow-hidden">
-                    <div
-                      className="h-full bg-[#0070F3] transition-all duration-300"
-                      style={{ width: `${(completedStepsCount / onboardingSteps.length) * 100}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="space-y-2.5">
-                  {onboardingSteps.map((st, idx) => {
-                    const done = establishment.onboarding[st.key];
-                    return (
-                      <ElevatedCard
-                        key={st.key}
-                        onClick={() => handleToggleOnboarding(st.key)}
-                        className="p-4 flex items-center justify-between gap-4"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono text-xs text-[#71717A]">0{idx + 1}.</span>
-                          <span className={`text-sm font-medium ${done ? 'line-through text-[#71717A]' : ''}`}>
-                            {st.label}
-                          </span>
-                        </div>
-                        <span className={`text-xs font-semibold ${done ? 'text-[#16A34A]' : 'text-[#0070F3]'}`}>
-                          {done ? 'Complétée' : 'Marquer faite'}
-                        </span>
-                      </ElevatedCard>
-                    );
-                  })}
-                </div>
-              </ElevatedCard>
+              <SalonOnboardingWizard
+                db={db}
+                establishment={establishment}
+                operatorName={activeOperator.fullName}
+                onUpdateDb={onUpdateDb}
+                onNotify={onNotify}
+                onComplete={() => setSection('overview')}
+              />
             )}
 
             {section === 'settings' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="space-y-6">
+                {/* Personalization Forms */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <ElevatedCard interactive={false} className="lg:col-span-7 p-6 space-y-4">
+                    <div>
+                      <h2 className="text-lg font-bold">Personnaliser mon salon</h2>
+                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        Modifiez l’identité, le nombre de chaises et les publics accueillis par votre établissement.
+                      </p>
+                    </div>
+                    <form
+                      className="space-y-4"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onUpdateDb(
+                          updateEstablishmentProfile(
+                            db,
+                            establishment.id,
+                            {
+                              name: setName,
+                              description: setDesc,
+                              phone: setPhone,
+                              email: setEmail,
+                              commune: setCommune,
+                              address: setAddress,
+                              seatCount: setSeatCount,
+                              audiences: setAudiences,
+                              serviceCategories: setCategories,
+                              isPublished: setPublished,
+                            },
+                            activeOperator.fullName
+                          )
+                        );
+                        onNotify('Paramètres du salon mis à jour.', 'success');
+                      }}
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className={LABEL_CLASS}>Nom du salon</label>
+                          <input value={setName} onChange={(e) => setSetName(e.target.value)} required className={INPUT_CLASS} />
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>Commune</label>
+                          <select value={setCommune} onChange={(e) => setSetCommune(e.target.value)} className={INPUT_CLASS}>
+                            <option value="Cocody">Cocody</option>
+                            <option value="Le Plateau">Le Plateau</option>
+                            <option value="Marcory">Marcory</option>
+                            <option value="Yopougon">Yopougon</option>
+                            <option value="Treichville">Treichville</option>
+                            <option value="Koumassi">Koumassi</option>
+                            <option value="Abobo">Abobo</option>
+                            <option value="Port-Bouët">Port-Bouët</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>Téléphone</label>
+                          <input value={setPhone} onChange={(e) => setSetPhone(e.target.value)} required className={INPUT_CLASS} />
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>E-mail</label>
+                          <input type="email" value={setEmail} onChange={(e) => setSetEmail(e.target.value)} className={INPUT_CLASS} />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className={LABEL_CLASS}>Adresse complète</label>
+                          <input value={setAddress} onChange={(e) => setSetAddress(e.target.value)} required className={INPUT_CLASS} />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className={LABEL_CLASS}>Description affichée aux clients</label>
+                          <textarea rows={2} value={setDesc} onChange={(e) => setSetDesc(e.target.value)} className={INPUT_CLASS} />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                        <div>
+                          <label className={LABEL_CLASS}>Nombre de chaises</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={setSeatCount}
+                            onChange={(e) => setSetSeatCount(Number(e.target.value) || 1)}
+                            className={`${INPUT_CLASS} font-mono`}
+                          />
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>Clientèle accueillie</label>
+                          <div className="flex flex-wrap gap-2 mt-1">
+                            {(
+                              [
+                                ['homme', 'Homme'],
+                                ['dame', 'Dame'],
+                                ['enfant', 'Enfant'],
+                              ] as [SalonAudience, string][]
+                            ).map(([id, label]) => {
+                              const active = setAudiences.includes(id);
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() => handleToggleSetAudience(id)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                    active
+                                      ? 'bg-[#0070F3] text-white border-[#0070F3]'
+                                      : 'border-[#D4D4D8] dark:border-[#3F3F46] text-[#52525B] dark:text-[#A1A1AA]'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={setPublished}
+                          onChange={(e) => setSetPublished(e.target.checked)}
+                        />
+                        Publier mon salon sur l’annuaire client
+                      </label>
+
+                      <div className="flex flex-wrap justify-between gap-2 pt-2">
+                        <MotionButton type="button" variant="secondary" size="sm" onClick={() => setSection('onboarding')}>
+                          Relancer l’assistant 3 étapes
+                        </MotionButton>
+                        <MotionButton type="submit" variant="accent">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Enregistrer les modifications
+                        </MotionButton>
+                      </div>
+                    </form>
+                  </ElevatedCard>
+
+                  <ElevatedCard interactive={false} className="lg:col-span-5 p-6 space-y-4">
+                    <div>
+                      <h2 className="text-lg font-bold">Catégories de prestations</h2>
+                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        Ajustez les catégories utilisées dans vos prestations et réservations.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {setCategories.map((cat) => (
+                        <span
+                          key={cat}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-medium"
+                        >
+                          {cat}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = setCategories.filter((c) => c !== cat);
+                              setSetCategories(next);
+                              onUpdateDb(
+                                updateEstablishmentProfile(
+                                  db,
+                                  establishment.id,
+                                  { serviceCategories: next },
+                                  activeOperator.fullName
+                                )
+                              );
+                            }}
+                            className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                            aria-label={`Supprimer ${cat}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={newSetCategory}
+                        onChange={(e) => setNewSetCategory(e.target.value)}
+                        placeholder="Nouvelle catégorie..."
+                        className={`${INPUT_CLASS} py-2 text-xs`}
+                      />
+                      <MotionButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          const clean = newSetCategory.trim();
+                          if (!clean) return;
+                          if (setCategories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+                            onNotify('Cette catégorie existe déjà.', 'info');
+                            return;
+                          }
+                          const next = [...setCategories, clean];
+                          setSetCategories(next);
+                          setNewSetCategory('');
+                          onUpdateDb(
+                            updateEstablishmentProfile(
+                              db,
+                              establishment.id,
+                              { serviceCategories: next },
+                              activeOperator.fullName
+                            )
+                          );
+                          onNotify('Catégorie ajoutée.', 'success');
+                        }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Ajouter
+                      </MotionButton>
+                    </div>
+                    <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-xs">
+                      <span className="text-[#71717A]">{estServices.length} prestation(s) active(s)</span>
+                      <MotionButton variant="ghost" size="sm" onClick={() => setSection('services')}>
+                        Gérer les prestations →
+                      </MotionButton>
+                    </div>
+                  </ElevatedCard>
+                </div>
+
+                {/* Existing SaaS subscription & establishments cards */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <ElevatedCard interactive={false} className="p-6 space-y-5">
                   <div className="space-y-2">
                     <h2 className="text-lg font-bold">Abonnement SaaS actuel</h2>
@@ -1139,6 +1483,7 @@ export function SalonDashboard({
                     </MotionButton>
                   </form>
                 </ElevatedCard>
+                </div>
               </div>
             )}
           </PageTransition>
@@ -1226,7 +1571,21 @@ export function SalonDashboard({
           }}
         >
           <div><label className={LABEL_CLASS}>Nom</label><input value={srvName} onChange={(e) => setSrvName(e.target.value)} required className={INPUT_CLASS} /></div>
-          <div><label className={LABEL_CLASS}>Catégorie</label><input value={srvCategory} onChange={(e) => setSrvCategory(e.target.value)} required className={INPUT_CLASS} /></div>
+          <div>
+            <label className={LABEL_CLASS}>Catégorie</label>
+            <input
+              list="salon-service-categories"
+              value={srvCategory}
+              onChange={(e) => setSrvCategory(e.target.value)}
+              required
+              className={INPUT_CLASS}
+            />
+            <datalist id="salon-service-categories">
+              {setCategories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <div><label className={LABEL_CLASS}>Tarif (FCFA)</label><input type="number" min={500} step={500} value={srvPrice} onChange={(e) => setSrvPrice(Number(e.target.value) || 0)} className={INPUT_CLASS} /></div>
             <div><label className={LABEL_CLASS}>Durée (min)</label><input type="number" min={10} step={5} value={srvDuration} onChange={(e) => setSrvDuration(Number(e.target.value) || 30)} className={INPUT_CLASS} /></div>
@@ -1366,44 +1725,145 @@ export function SalonDashboard({
         </form>
       </ModalDialog>
 
-      {/* New Boutique Product Modal */}
-      <ModalDialog open={newProductOpen} onClose={() => setNewProductOpen(false)} title="Nouveau produit boutique">
+      {/* New / Edit Boutique Product Modal */}
+      <ModalDialog
+        open={newProductOpen}
+        onClose={() => {
+          setNewProductOpen(false);
+          setEditingProductId(null);
+        }}
+        title={editingProductId ? 'Modifier le produit boutique' : 'Soumettre un produit boutique'}
+        subtitle={`Majoration automatique de +${markupPercent}% à la publication. Livraison & encaissement espèces gérés par le webmaster.`}
+      >
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            onUpdateDb(
-              createProductItem(db, {
-                establishmentId: establishment.id,
-                name: prdName,
-                description: prdDesc,
-                category: prdCategory,
-                priceXof: prdPrice,
-                stockQty: prdStock,
-                lowStockThreshold: 4,
-                publishedToMarketplace: prdPublish,
-              })
-            );
+            if (prdImageUrl.trim() && !sanitizeProductImageUrl(prdImageUrl)) {
+              onNotify('URL ou format d’image invalide (PNG/JPG/WEBP ou https://).', 'error');
+              return;
+            }
+            if (editingProductId) {
+              onUpdateDb(
+                updateProductItem(
+                  db,
+                  editingProductId,
+                  establishment.id,
+                  {
+                    name: prdName,
+                    description: prdDesc,
+                    category: prdCategory,
+                    priceXof: prdPrice,
+                    stockQty: prdStock,
+                    imageUrl: prdImageUrl,
+                    publishedToMarketplace: prdPublish,
+                  },
+                  activeOperator.fullName
+                )
+              );
+              onNotify('Produit mis à jour.', 'success');
+            } else {
+              onUpdateDb(
+                createProductItem(db, {
+                  establishmentId: establishment.id,
+                  name: prdName,
+                  description: prdDesc,
+                  category: prdCategory,
+                  priceXof: prdPrice,
+                  stockQty: prdStock,
+                  lowStockThreshold: 4,
+                  imageUrl: prdImageUrl,
+                  publishedToMarketplace: prdPublish,
+                })
+              );
+              onNotify(
+                prdPublish
+                  ? 'Produit soumis à la validation du webmaster.'
+                  : 'Produit interne enregistré.',
+                'success'
+              );
+            }
             setNewProductOpen(false);
+            setEditingProductId(null);
             setPrdName('');
             setPrdDesc('');
-            onNotify('Produit créé (soumis à modération si marketplace activée).', 'success');
+            setPrdImageUrl('');
+            setPrdImageError(null);
           }}
         >
-          <div><label className={LABEL_CLASS}>Nom</label><input value={prdName} onChange={(e) => setPrdName(e.target.value)} required className={INPUT_CLASS} /></div>
-          <div><label className={LABEL_CLASS}>Catégorie</label><input value={prdCategory} onChange={(e) => setPrdCategory(e.target.value)} required className={INPUT_CLASS} /></div>
-          <div><label className={LABEL_CLASS}>Description</label><textarea rows={2} value={prdDesc} onChange={(e) => setPrdDesc(e.target.value)} required className={INPUT_CLASS} /></div>
-          <div className="grid grid-cols-2 gap-4">
-            <div><label className={LABEL_CLASS}>Prix (FCFA)</label><input type="number" min={500} step={500} value={prdPrice} onChange={(e) => setPrdPrice(Number(e.target.value) || 0)} className={INPUT_CLASS} /></div>
-            <div><label className={LABEL_CLASS}>Stock initial</label><input type="number" min={0} value={prdStock} onChange={(e) => setPrdStock(Number(e.target.value) || 0)} className={INPUT_CLASS} /></div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div><label className={LABEL_CLASS}>Nom du produit</label><input value={prdName} onChange={(e) => setPrdName(e.target.value)} placeholder="Ex. Pommade brillante karité" required className={INPUT_CLASS} /></div>
+            <div><label className={LABEL_CLASS}>Catégorie</label><input value={prdCategory} onChange={(e) => setPrdCategory(e.target.value)} required className={INPUT_CLASS} /></div>
           </div>
+          <div><label className={LABEL_CLASS}>Description</label><textarea rows={2} value={prdDesc} onChange={(e) => setPrdDesc(e.target.value)} placeholder="Bienfaits, usage, contenance..." required className={INPUT_CLASS} /></div>
+
+          {/* Image upload or URL with live preview */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+            <div className="sm:col-span-8 space-y-2">
+              <label className={LABEL_CLASS}>Image (PNG/JPG/WEBP ≤ 1,5 Mo ou lien https://)</label>
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-[#D4D4D8] dark:border-[#3F3F46] text-xs font-medium cursor-pointer hover:border-[#0A0A0A] dark:hover:border-white">
+                  <Upload className="w-3.5 h-3.5" />
+                  Importer
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleBoutiqueImageFile}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  value={prdImageUrl.startsWith('data:') ? '' : prdImageUrl}
+                  onChange={(e) => {
+                    setPrdImageError(null);
+                    setPrdImageUrl(e.target.value);
+                  }}
+                  placeholder="https://..."
+                  className={`${INPUT_CLASS} flex-1 min-w-[160px] py-2 text-xs`}
+                />
+              </div>
+              {prdImageError && <p className="text-xs text-[#E11D48]">{prdImageError}</p>}
+            </div>
+            <div className="sm:col-span-4 flex justify-end">
+              <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414] flex items-center justify-center">
+                {prdPreviewSrc ? (
+                  <SafeImage src={prdPreviewSrc} alt="Aperçu" className="w-full h-full" />
+                ) : (
+                  <span className="text-[10px] text-[#71717A] text-center px-1">Aperçu</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div><label className={LABEL_CLASS}>Votre prix salon (FCFA)</label><input type="number" min={500} step={500} value={prdPrice} onChange={(e) => setPrdPrice(Number(e.target.value) || 0)} className={`${INPUT_CLASS} font-mono`} /></div>
+            <div><label className={LABEL_CLASS}>Stock initial</label><input type="number" min={0} value={prdStock} onChange={(e) => setPrdStock(Number(e.target.value) || 0)} className={`${INPUT_CLASS} font-mono`} /></div>
+          </div>
+
+          {prdPublish && (
+            <div className="p-3 rounded-xl bg-[#0070F3]/5 border border-[#0070F3]/30 text-xs font-mono tabular-nums space-y-0.5">
+              <div className="flex justify-between">
+                <span className="text-[#71717A]">Prix salon (vous)</span>
+                <span>{formatXof(prdLivePricing.vendorPriceXof)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#71717A]">Majoration plateforme (+{prdLivePricing.markupPercent}%)</span>
+                <span className="text-[#0070F3]">+{formatXof(prdLivePricing.markupXof)}</span>
+              </div>
+              <div className="flex justify-between font-bold pt-1 border-t border-[#0070F3]/20">
+                <span>Prix public affiché</span>
+                <span className="text-[#16A34A]">{formatXof(prdLivePricing.publicPriceXof)}</span>
+              </div>
+            </div>
+          )}
+
           <label className="flex items-center gap-2 text-sm cursor-pointer">
             <input type="checkbox" checked={prdPublish} onChange={(e) => setPrdPublish(e.target.checked)} />
-            Publier sur la marketplace (soumis à validation Superadmin)
+            Soumettre à la boutique en ligne (validation webmaster)
           </label>
           <div className="flex justify-end gap-2">
             <MotionButton type="button" variant="secondary" onClick={() => setNewProductOpen(false)}>Annuler</MotionButton>
-            <MotionButton type="submit" variant="accent">Enregistrer</MotionButton>
+            <MotionButton type="submit" variant="accent">{prdPublish ? 'Soumettre à validation' : 'Enregistrer'}</MotionButton>
           </div>
         </form>
       </ModalDialog>

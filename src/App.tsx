@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
-import type { AppUniverse, HairyCutDatabase } from './types/domain';
+import type { AppUniverse, HairyCutDatabase, SalonNavSection } from './types/domain';
 import { loadDatabase, saveDatabase } from './services/hairycutStore';
 import { fetchNeonState, pushNeonState } from './services/neonSync';
-import { logoutAdminAccount } from './services/authClient';
+import { logoutAdminAccount, verifyPrivateAdminRoute } from './services/authClient';
 import { PublicPortal, type CartEntry } from './components/public/PublicPortal';
 import { CustomerPortal } from './components/customer/CustomerPortal';
 import { SalonDashboard } from './components/salon/SalonDashboard';
@@ -24,8 +24,10 @@ export default function App() {
   const [signupOpen, setSignupOpen] = useState(false);
   const [preferredEstId, setPreferredEstId] = useState<string | undefined>(undefined);
   const [preferredOperatorId, setPreferredOperatorId] = useState<string | undefined>(undefined);
+  const [preferredSalonSection, setPreferredSalonSection] = useState<SalonNavSection | undefined>(undefined);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminEmail, setAdminEmail] = useState<string>('');
+  const [privateRouteUnlocked, setPrivateRouteUnlocked] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('hairycut_theme') === 'dark';
@@ -69,6 +71,61 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    async function checkRoute() {
+      const path = window.location.pathname;
+      if (!path || path === '/') {
+        if (active) setPrivateRouteUnlocked(false);
+        return;
+      }
+      const allowed = await verifyPrivateAdminRoute(path);
+      if (!active) return;
+      if (allowed) {
+        setPrivateRouteUnlocked(true);
+        setUniverse('superadmin');
+      } else {
+        setPrivateRouteUnlocked(false);
+      }
+    }
+    void checkRoute();
+    const onPopState = () => {
+      void checkRoute();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      active = false;
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    const existing = document.querySelector('meta[name="robots"]');
+    if (universe === 'superadmin') {
+      if (existing) {
+        existing.setAttribute('content', 'noindex, nofollow, noarchive');
+      } else {
+        const meta = document.createElement('meta');
+        meta.name = 'robots';
+        meta.content = 'noindex, nofollow, noarchive';
+        document.head.appendChild(meta);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }, [universe]);
+
+  function navigateUniverse(next: AppUniverse) {
+    if (next === 'superadmin' && !privateRouteUnlocked) {
+      return;
+    }
+    if (next !== 'superadmin' && window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+      setPrivateRouteUnlocked(false);
+    }
+    setUniverse(next);
+  }
+
   function handleUpdateDb(next: HairyCutDatabase) {
     setDb(next);
     saveDatabase(next);
@@ -103,7 +160,7 @@ export default function App() {
         <PublicPortal
           db={db}
           onUpdateDb={handleUpdateDb}
-          onNavigateUniverse={setUniverse}
+          onNavigateUniverse={navigateUniverse}
           onOpenSignup={() => setSignupOpen(true)}
           cart={cart}
           onChangeCart={setCart}
@@ -116,7 +173,7 @@ export default function App() {
         <CustomerPortal
           db={db}
           onUpdateDb={handleUpdateDb}
-          onNavigateUniverse={setUniverse}
+          onNavigateUniverse={navigateUniverse}
           onNotify={notify}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((d) => !d)}
@@ -127,14 +184,15 @@ export default function App() {
           db={db}
           initialEstId={preferredEstId}
           initialOperatorId={preferredOperatorId}
+          initialSection={preferredSalonSection}
           onUpdateDb={handleUpdateDb}
-          onNavigateUniverse={setUniverse}
+          onNavigateUniverse={navigateUniverse}
           onNotify={notify}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((d) => !d)}
         />
       )}
-      {universe === 'superadmin' && !adminToken && (
+      {universe === 'superadmin' && privateRouteUnlocked && !adminToken && (
         <SuperadminAuthGate
           token={adminToken}
           onAuthenticated={(tok, mail) => {
@@ -142,14 +200,14 @@ export default function App() {
             setAdminEmail(mail);
             notify('Session Superadmin vérifiée.', 'success');
           }}
-          onBack={() => setUniverse('public')}
+          onBack={() => navigateUniverse('public')}
         />
       )}
-      {universe === 'superadmin' && adminToken && (
+      {universe === 'superadmin' && privateRouteUnlocked && adminToken && (
         <SuperadminPortal
           db={db}
           onUpdateDb={handleUpdateDb}
-          onNavigateUniverse={setUniverse}
+          onNavigateUniverse={navigateUniverse}
           onNotify={notify}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((d) => !d)}
@@ -159,7 +217,7 @@ export default function App() {
             void logoutAdminAccount(adminToken);
             setAdminToken(null);
             setAdminEmail('');
-            setUniverse('public');
+            navigateUniverse('public');
             notify('Déconnecté de l’espace Superadmin.', 'info');
           }}
         />
@@ -173,6 +231,7 @@ export default function App() {
           handleUpdateDb(nextDb);
           setPreferredEstId(newEstId);
           setPreferredOperatorId(newOwnerStaffId);
+          setPreferredSalonSection('onboarding');
           setUniverse('salon');
         }}
       />

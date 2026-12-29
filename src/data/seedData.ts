@@ -1,4 +1,9 @@
-import type { HairyCutDatabase, OpeningHour } from '../types/domain';
+import type {
+  CustomerPreferences,
+  HairyCutDatabase,
+  OpeningHour,
+  SiteCmsContent,
+} from '../types/domain';
 import { hashPinLocal, todayIsoDate } from '../utils/format';
 
 export const HERO_IMAGE = '/src/assets/images/hero_salon_abidjan_1798581804482.jpg';
@@ -17,6 +22,234 @@ const DEFAULT_HOURS: OpeningHour[] = [
   { day: 'Samedi', open: '08:30', close: '21:30', closed: false },
   { day: 'Dimanche', open: '11:00', close: '19:00', closed: false },
 ];
+
+export const EDITORIAL_THEMES = [
+  'Entretien & santé',
+  'Cuir chevelu',
+  'Tendances & techniques',
+  'Homme, Dame & Enfant',
+  'Produits & traitements',
+  'Innovations & actus',
+] as const;
+
+export function createDefaultCms(): SiteCmsContent {
+  return {
+    announcementEnabled: true,
+    announcementText:
+      'Nouvelle boutique capillaire en ligne : livraison coordonnée à Abidjan avec paiement en espèces à la réception.',
+    announcementCta: 'Découvrir la boutique',
+    heroEyebrow: 'L’écosystème digital de la coiffure · Abidjan, Côte d’Ivoire · XOF',
+    heroTitle: 'L’écosystème digital de référence pour les professionnels de la coiffure et leurs clients.',
+    heroSubtitle:
+      'HairyCut réunit la gestion SaaS complète de chaque salon — caisse, chaises, rendez-vous, équipe, stocks et finances — ainsi qu’une marketplace capillaire et une réservation en ligne simplifiée.',
+    heroImageUrl: HERO_IMAGE,
+    heroPrimaryCta: 'Réserver un salon',
+    heroSecondaryCta: 'Explorer la boutique',
+    visionTitle: 'Notre vision : moderniser toute la filière capillaire',
+    visionBody:
+      'Nous connectons les salons partenaires, les professionnels et les consommateurs au sein d’une plateforme unique, autonome et performante — pensée pour le quotidien des établissements à Abidjan.',
+    features: [
+      {
+        id: 'feat_saas',
+        title: 'Gestion de salon complète',
+        description:
+          'Prestations, catégories, tarifs, coiffeurs, chaises, clients, caisse POS, dépenses et suivi commercial dans un espace indépendant et sécurisé.',
+        active: true,
+      },
+      {
+        id: 'feat_marketplace',
+        title: 'Marketplace & boutique capillaire',
+        description:
+          'Shampoings, huiles, pommades, soins et accessoires soumis par les salons, vérifiés par l’administration puis publiés avec suivi livraison et encaissement.',
+        active: true,
+      },
+      {
+        id: 'feat_booking',
+        title: 'Réservation simplifiée 24/7',
+        description:
+          'Recherche par commune et type de clientèle (Homme, Dame, Enfant), choix du coiffeur et anti-conflit instantané avec espace client dédié.',
+        active: true,
+      },
+      {
+        id: 'feat_cms',
+        title: 'Administration & CMS intégrés',
+        description:
+          'Validation des salons, plans d’abonnement, modération produits, suivi des commandes et édition complète des contenus publics sans intervention technique.',
+        active: true,
+      },
+    ],
+    testimonialsTitle: 'Ils font grandir leur activité avec HairyCut',
+    testimonials: [
+      {
+        id: 'tst_1',
+        author: 'Yao Franck Konan',
+        role: 'Fondateur · Maison Noir, Cocody Riviera',
+        quote:
+          'Depuis que nous suivons nos chaises, commissions et stocks dans HairyCut, chaque clôture de caisse est claire et nos clients réservent sans attente.',
+        rating: 5,
+        visible: true,
+      },
+      {
+        id: 'tst_2',
+        author: 'Awa Diabaté',
+        role: 'Gérante · Atelier Capillaire Zone 4',
+        quote:
+          'La boutique en ligne nous a ouvert une nouvelle source de revenus sur nos pommades et soins naturels, avec une coordination livraison très simple.',
+        rating: 5,
+        visible: true,
+      },
+      {
+        id: 'tst_3',
+        author: 'Jean-Marc Bamba',
+        role: 'Client régulier · Deux-Plateaux',
+        quote:
+          'Je retrouve mes rendez-vous, mes salons favoris et mes commandes capillaires au même endroit en quelques secondes.',
+        rating: 5,
+        visible: true,
+      },
+    ],
+    newsTitle: 'Conseil & Actu : notre espace éditorial',
+    editorialTitle: 'Conseil & Actu',
+    editorialSubtitle:
+      'Articles pratiques, routines capillaires, tendances Homme / Dame / Enfant, soins du cuir chevelu et innovations du secteur.',
+    articles: [
+      {
+        id: 'art_1',
+        title: 'Routine d’hydratation en climat tropical : protéger vos cheveux toute la semaine',
+        summary:
+          'Entre chaleur humide et poussière urbaine, découvrez comment sceller l’hydratation sans alourdir la fibre capillaire.',
+        body: `En Côte d’Ivoire, l’alternance entre forte humidité, soleil intense et climatisation fragilise rapidement la fibre capillaire. Une routine simple en trois temps suffit pourtant à préserver douceur et brillance.\n\n1. Nettoyer sans décaper : privilégiez un shampoing doux sans sulfates agressifs une à deux fois par semaine selon votre activité sportive.\n\n2. Hydrater puis sceller : appliquez une brume légère à base d’eau ou d’aloe vera, puis une noisette de beurre de karité fouetté ou d’huile végétale pour retenir l’humidité.\n\n3. Protéger la nuit : une taie en satin ou un bonnet respirant réduit la casse mécanique et prolonge la tenue de vos tresses, locks ou boucles.\n\nBesoin d’un diagnostic personnalisé ? Réservez un soin profond auprès d’un salon partenaire HairyCut près de chez vous.`,
+        tag: 'Entretien & santé',
+        authorName: 'Équipe Éditoriale HairyCut',
+        readTimeMin: 4,
+        publishedAt: todayIsoDate(),
+        imageUrl: PRODUCT_SHEA_POMADE_IMAGE,
+        featured: true,
+        published: true,
+      },
+      {
+        id: 'art_2',
+        title: 'Cuir chevelu sensible : les bons gestes pour apaiser démangeaisons et pellicules',
+        summary:
+          'Massage doux, gommage mensuel et choix d’huiles apaisantes : tout ce qu’il faut savoir pour une base saine.',
+        body: `Un cheveu vigoureux commence toujours par un cuir chevelu équilibré. L’accumulation de résidus de pommades ou de transpiration peut boucher les follicules et provoquer des inconforts.\n\nAdoptez un lavage ciblé du cuir chevelu en massant du bout des doigts (jamais avec les ongles) pendant deux minutes pour stimuler la microcirculation.\n\nEspacez les coiffures trop serrées et laissez respirer vos tempes au moins une semaine entre deux poses de tresses ou d’extensions.\n\nEn cas d’irritation persistante, demandez l’avis d’un professionnel formé en salon avant d’appliquer des traitements concentrés.`,
+        tag: 'Cuir chevelu',
+        authorName: 'Awa Diabaté · Experte soin',
+        readTimeMin: 3,
+        publishedAt: todayIsoDate(),
+        imageUrl: PRODUCT_BEARD_ELIXIR_IMAGE,
+        published: true,
+      },
+      {
+        id: 'art_3',
+        title: 'Tendances 2026 à Abidjan : dégradés nets, tresses minimalistes et soins vapeur',
+        summary:
+          'Tour d’horizon des coupes et techniques qui marquent les salons partenaires de Cocody, Marcory et du Plateau.',
+        body: `Les clients recherchent aujourd’hui des looks précis, durables et faciles à entretenir au quotidien. Côté barbering, le taper fade naturel associé à un contour barbe soigné reste la référence absolue.\n\nDans les salons féminins, les tresses légères sans tension (knotless braids) et les mises en forme naturelles connaissent un essor remarquable.\n\nLa vraie révolution se joue aussi dans l’équipement : les soins vapeur et diagnostics capillaires deviennent des prestations phares qui fidélisent la clientèle.`,
+        tag: 'Tendances & techniques',
+        authorName: 'Yao Franck Konan · Master Barber',
+        readTimeMin: 4,
+        publishedAt: todayIsoDate(),
+        imageUrl: SALON_COCODY_IMAGE,
+        published: true,
+      },
+      {
+        id: 'art_4',
+        title: 'Choisir la bonne coupe Homme, Dame ou Enfant selon le rythme de vie',
+        summary:
+          'Conseils pratiques pour toute la famille : fréquence d’entretien, coiffures protectrices enfant et préparation au rendez-vous.',
+        body: `Chaque âge et chaque texture méritent un accompagnement adapté.\n\nPour les hommes, planifier un rafraîchissement toutes les deux à trois semaines garde des lignes impeccables sans agresser la peau.\n\nPour les femmes, alterner coiffures protectrices légères et semaines de soin intensif optimise la pousse et la souplesse.\n\nPour les enfants, privilégiez des séances courtes, des peignes à dents larges et des coiffures souples qui ne tirent jamais sur la racine. Filtrez directement les salons par public (Homme, Dame, Enfant) dans HairyCut pour réserver l’adresse idéale.`,
+        tag: 'Homme, Dame & Enfant',
+        authorName: 'Équipe Éditoriale HairyCut',
+        readTimeMin: 3,
+        publishedAt: todayIsoDate(),
+        imageUrl: SALON_PLATEAU_IMAGE,
+        published: true,
+      },
+      {
+        id: 'art_5',
+        title: 'Comprendre les huiles, pommades et sprays : composer une trousse capillaire efficace',
+        summary:
+          'Comment lire les textures, éviter les surcharges de produit et associer les soins disponibles sur la boutique.',
+        body: `Inutile d’accumuler dix flacons différents pour obtenir de bons résultats. Trois essentiels bien choisis couvrent la majorité des besoins : un shampoing doux, un soin hydratant sans rinçage et une pommade ou huile de finition adaptée à votre texture.\n\nSur la boutique HairyCut, chaque produit soumis par un salon partenaire est vérifié par notre équipe avant publication afin de garantir clarté des descriptions et qualité des références.\n\nCommandez en quelques clics et profitez d’une livraison coordonnée à Abidjan avec règlement simple à la réception.`,
+        tag: 'Produits & traitements',
+        authorName: 'Équipe Boutique HairyCut',
+        readTimeMin: 4,
+        publishedAt: todayIsoDate(),
+        imageUrl: PRODUCT_CLIPPER_IMAGE,
+        published: true,
+      },
+      {
+        id: 'art_6',
+        title: 'Digitalisation des salons : comment l’agenda en ligne réduit les temps morts',
+        summary:
+          'Gestion des chaises, rappels de rendez-vous et vente de soins en boutique : les nouvelles pratiques des professionnels.',
+        body: `La transformation numérique du secteur capillaire s’accélère en Côte d’Ivoire. Les salons qui adoptent un pilotage unifié constatent une meilleure répartition des rendez-vous sur la semaine et un suivi transparent des commissions d’équipe.\n\nAvec l’intégration d’un onboarding guidé en 3 étapes et d’une marketplace multi-vendeurs, HairyCut permet à chaque établissement de digitaliser ses opérations sans complexité technique.\n\nC’est cette alliance entre savoir-faire artisanal et outils modernes qui prépare l’avenir de la coiffure africaine francophone.`,
+        tag: 'Innovations & actus',
+        authorName: 'Direction HairyCut',
+        readTimeMin: 3,
+        publishedAt: todayIsoDate(),
+        imageUrl: HERO_IMAGE,
+        published: true,
+      },
+    ],
+    businessModelTitle: 'Notre modèle économique',
+    businessModelSubtitle:
+      'Quatre leviers complémentaires pour construire une plateforme évolutive, durable et créatrice de valeur pour tout l’écosystème.',
+    revenuePillars: [
+      {
+        id: 'rev_sub',
+        title: 'Abonnements salons partenaires',
+        description:
+          'Plans SaaS adaptés à chaque taille d’établissement : gestion caisse, chaises, agenda, équipe, stocks et finances.',
+        badge: 'SaaS mensuel',
+        active: true,
+      },
+      {
+        id: 'rev_mkt',
+        title: 'Marketplace produits capillaires',
+        description:
+          'Commercialisation en ligne des produits soumis par les salons avec validation qualité, livraison coordonnée et marge plateforme transparente.',
+        badge: 'Commerce',
+        active: true,
+      },
+      {
+        id: 'rev_prem',
+        title: 'Services & fonctionnalités premium',
+        description:
+          'Outils avancés de pilotage multi-établissements, analyses commerciales approfondies et accompagnement dédié.',
+        badge: 'Premium',
+        active: true,
+      },
+      {
+        id: 'rev_ads',
+        title: 'Visibilité & promotion pros',
+        description:
+          'Futures offres de mise en avant des salons, campagnes saisonnières et placements sponsorisés auprès des clients actifs.',
+        badge: 'À venir',
+        active: true,
+      },
+    ],
+    ambitionTitle: 'Notre ambition : rayonner depuis la Côte d’Ivoire vers l’Afrique francophone',
+    ambitionBody:
+      'Faire de HairyCut la plateforme de référence dans la digitalisation des métiers de la coiffure, en commençant par Abidjan et la Côte d’Ivoire puis en accompagnant progressivement les professionnels des autres marchés africains francophones.',
+    ambitionTagline:
+      'HairyCut : gérez votre salon, développez votre clientèle et faites grandir votre activité. Une plateforme. Des professionnels. Un univers capillaire connecté.',
+    ambitionCta: 'Inscrire mon salon',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createDefaultCustomerPreferences(): CustomerPreferences {
+  return {
+    fullName: 'Jean-Marc Bamba',
+    phone: '+225 07 79 44 12 05',
+    email: 'jm.bamba@client.ci',
+    address: 'Cocody Deux-Plateaux, Abidjan',
+    favoriteSalonIds: ['est_cocody'],
+    favoriteProductIds: ['prd_1'],
+  };
+}
 
 export function createSeedDatabase(): HairyCutDatabase {
   const today = todayIsoDate();
@@ -1181,7 +1414,7 @@ export function createSeedDatabase(): HairyCutDatabase {
       supportEmail: 'support@hairycut.ci',
       defaultCurrency: 'XOF',
       timezone: 'Africa/Abidjan',
-      marketplaceCommissionRate: 8,
+      marketplaceCommissionRate: 40,
       deliveryFeeXof: 1500,
       maintenanceMode: false,
     },
@@ -1200,5 +1433,7 @@ export function createSeedDatabase(): HairyCutDatabase {
         operatorName: 'Awa Diabaté',
       },
     },
+    cms: createDefaultCms(),
+    customerPreferences: createDefaultCustomerPreferences(),
   };
 }

@@ -6,6 +6,25 @@ export interface AdminAuthStatus {
   role?: string;
 }
 
+export async function verifyPrivateAdminRoute(path: string): Promise<boolean> {
+  if (!path || path === '/') return false;
+  try {
+    const res = await fetch('/api/auth/verify-route', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'hairycut-app',
+      },
+      body: JSON.stringify({ path }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { allowed?: boolean };
+    return Boolean(data.allowed);
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchAdminAuthStatus(token: string | null): Promise<AdminAuthStatus> {
   try {
     const res = await fetch('/api/auth/status', {

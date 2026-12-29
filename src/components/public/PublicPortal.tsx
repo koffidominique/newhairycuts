@@ -17,6 +17,11 @@ import {
   CheckCircle2,
   ShieldCheck,
   Store,
+  Heart,
+  Phone,
+  BookOpen,
+  Globe,
+  TrendingUp,
 } from 'lucide-react';
 import type {
   AppUniverse,
@@ -25,8 +30,8 @@ import type {
   PaymentMethod,
   ProductItem,
   PublicTab,
+  SalonAudience,
 } from '../../types/domain';
-import { HERO_IMAGE } from '../../data/seedData';
 import { formatXof, generateId, todayIsoDate } from '../../utils/format';
 import {
   DrawerSheet,
@@ -41,8 +46,13 @@ import {
   SPRING_EASE,
 } from '../ui/MotionPrimitives';
 import {
+  computeMarketplacePrice,
   createBookingWithConflictCheck,
   createMarketplaceOrder,
+  getEffectiveCms,
+  getEffectiveCustomerPreferences,
+  toggleFavoriteProduct,
+  toggleFavoriteSalon,
 } from '../../services/hairycutStore';
 import { PWAInstallButton } from '../shared/PWAControls';
 import { BrandLogo } from '../shared/BrandLogo';
@@ -75,14 +85,56 @@ export function PublicPortal({
   darkMode,
   onToggleTheme,
 }: PublicPortalProps) {
+  const cms = getEffectiveCms(db);
+  const clientPrefs = getEffectiveCustomerPreferences(db);
+
   const [tab, setTab] = useState<PublicTab>('home');
   const [selectedSalonId, setSelectedSalonId] = useState<string | null>(null);
   const [salonQuery, setSalonQuery] = useState('');
   const [communeFilter, setCommuneFilter] = useState<string>('all');
+  const [audienceFilter, setAudienceFilter] = useState<'all' | SalonAudience>('all');
   const [productQuery, setProductQuery] = useState('');
   const [productCategory, setProductCategory] = useState<string>('all');
   const [productSort, setProductSort] = useState<'popular' | 'price_asc' | 'price_desc'>('popular');
   const [cartOpen, setCartOpen] = useState(false);
+  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
+  const [editorialQuery, setEditorialQuery] = useState('');
+  const [editorialTheme, setEditorialTheme] = useState<string>('all');
+
+  const publishedArticles = useMemo(
+    () => cms.articles.filter((a) => a.published),
+    [cms.articles]
+  );
+
+  const editorialThemes = useMemo(() => {
+    const unique = Array.from(new Set(publishedArticles.map((a) => a.tag).filter(Boolean)));
+    return unique;
+  }, [publishedArticles]);
+
+  const filteredArticles = useMemo(() => {
+    const q = editorialQuery.trim().toLowerCase();
+    return publishedArticles.filter((a) => {
+      if (editorialTheme !== 'all' && a.tag !== editorialTheme) return false;
+      if (!q) return true;
+      return (
+        a.title.toLowerCase().includes(q) ||
+        a.summary.toLowerCase().includes(q) ||
+        a.tag.toLowerCase().includes(q) ||
+        (a.body ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [publishedArticles, editorialQuery, editorialTheme]);
+
+  const selectedArticle = useMemo(
+    () => publishedArticles.find((a) => a.id === selectedArticleId) ?? null,
+    [publishedArticles, selectedArticleId]
+  );
+
+  function openArticle(articleId: string) {
+    setSelectedArticleId(articleId);
+    setTab('editorial_detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   // Booking modal state
   const [bookingModalEst, setBookingModalEst] = useState<Establishment | null>(null);
@@ -90,16 +142,16 @@ export function PublicPortal({
   const [bookingStylistId, setBookingStylistId] = useState<string>('');
   const [bookingDate, setBookingDate] = useState<string>(todayIsoDate());
   const [bookingTime, setBookingTime] = useState<string>('14:30');
-  const [bookingName, setBookingName] = useState('Jean-Marc Bamba');
-  const [bookingPhone, setBookingPhone] = useState('+225 07 79 44 12 05');
+  const [bookingName, setBookingName] = useState(clientPrefs.fullName);
+  const [bookingPhone, setBookingPhone] = useState(clientPrefs.phone);
   const [bookingNotes, setBookingNotes] = useState('');
 
   // Checkout state
   const [checkoutMode, setCheckoutMode] = useState<'seller_delivery' | 'pickup'>('seller_delivery');
-  const [checkoutPayment, setCheckoutPayment] = useState<Exclude<PaymentMethod, 'combined'>>('wave');
-  const [checkoutName, setCheckoutName] = useState('Jean-Marc Bamba');
-  const [checkoutPhone, setCheckoutPhone] = useState('+225 07 79 44 12 05');
-  const [checkoutAddress, setCheckoutAddress] = useState('Cocody Deux-Plateaux, Abidjan');
+  const [checkoutPayment, setCheckoutPayment] = useState<Exclude<PaymentMethod, 'combined'>>('cash');
+  const [checkoutName, setCheckoutName] = useState(clientPrefs.fullName);
+  const [checkoutPhone, setCheckoutPhone] = useState(clientPrefs.phone);
+  const [checkoutAddress, setCheckoutAddress] = useState(clientPrefs.address);
 
   const publishedSalons = useMemo(
     () => db.establishments.filter((e) => e.isPublished && e.status === 'active'),
@@ -115,14 +167,18 @@ export function PublicPortal({
     const q = salonQuery.trim().toLowerCase();
     return publishedSalons.filter((s) => {
       const matchCommune = communeFilter === 'all' || s.commune === communeFilter;
+      const matchAudience =
+        audienceFilter === 'all' ||
+        !s.audiences?.length ||
+        s.audiences.includes(audienceFilter);
       const matchQ =
         !q ||
         s.name.toLowerCase().includes(q) ||
         s.commune.toLowerCase().includes(q) ||
         s.description.toLowerCase().includes(q);
-      return matchCommune && matchQ;
+      return matchCommune && matchAudience && matchQ;
     });
-  }, [publishedSalons, communeFilter, salonQuery]);
+  }, [publishedSalons, communeFilter, audienceFilter, salonQuery]);
 
   const marketplaceProducts = useMemo(
     () =>
@@ -140,6 +196,8 @@ export function PublicPortal({
     return ['all', ...Array.from(set)];
   }, [marketplaceProducts]);
 
+  const markupPercent = db.platformSettings.marketplaceCommissionRate;
+
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
     const list = marketplaceProducts.filter((p) => {
@@ -152,13 +210,21 @@ export function PublicPortal({
       return matchCat && matchQ;
     });
     if (productSort === 'price_asc') {
-      return [...list].sort((a, b) => (a.promoPriceXof ?? a.priceXof) - (b.promoPriceXof ?? b.priceXof));
+      return [...list].sort(
+        (a, b) =>
+          computeMarketplacePrice(a.promoPriceXof ?? a.priceXof, markupPercent).publicPriceXof -
+          computeMarketplacePrice(b.promoPriceXof ?? b.priceXof, markupPercent).publicPriceXof
+      );
     }
     if (productSort === 'price_desc') {
-      return [...list].sort((a, b) => (b.promoPriceXof ?? b.priceXof) - (a.promoPriceXof ?? a.priceXof));
+      return [...list].sort(
+        (a, b) =>
+          computeMarketplacePrice(b.promoPriceXof ?? b.priceXof, markupPercent).publicPriceXof -
+          computeMarketplacePrice(a.promoPriceXof ?? a.priceXof, markupPercent).publicPriceXof
+      );
     }
     return [...list].sort((a, b) => b.rating - a.rating);
-  }, [marketplaceProducts, productCategory, productQuery, productSort]);
+  }, [marketplaceProducts, productCategory, productQuery, productSort, markupPercent]);
 
   const cartDetails = useMemo(() => {
     return cart
@@ -166,7 +232,7 @@ export function PublicPortal({
         const product = db.products.find((p) => p.id === entry.productId);
         if (!product) return null;
         const est = db.establishments.find((e) => e.id === product.establishmentId);
-        const unit = product.promoPriceXof ?? product.priceXof;
+        const unit = computeMarketplacePrice(product.promoPriceXof ?? product.priceXof, markupPercent).publicPriceXof;
         return {
           ...entry,
           product,
@@ -176,7 +242,7 @@ export function PublicPortal({
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [cart, db.products, db.establishments]);
+  }, [cart, db.products, db.establishments, markupPercent]);
 
   const cartCount = cartDetails.reduce((s, i) => s + i.qty, 0);
   const cartSubtotal = cartDetails.reduce((s, i) => s + i.lineTotalXof, 0);
@@ -283,6 +349,24 @@ export function PublicPortal({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAFA] dark:bg-black text-[#0A0A0A] dark:text-[#FAFAFA]">
+      {/* CMS Campaign / Announcement Banner */}
+      {cms.announcementEnabled && cms.announcementText.trim() && (
+        <div className="bg-[#0A0A0A] text-white dark:bg-white dark:text-[#0A0A0A] px-4 py-2 text-xs">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3 text-center">
+            <span>{cms.announcementText}</span>
+            {cms.announcementCta.trim() && (
+              <button
+                type="button"
+                onClick={() => setTab('boutique')}
+                className="font-semibold underline underline-offset-2 cursor-pointer"
+              >
+                {cms.announcementCta}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-b-[1.5px] border-[#E4E4E7] dark:border-[#27272A] shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_18px_rgba(0,0,0,0.6)]">
         <div className="max-w-7xl mx-auto h-full px-6 flex items-center justify-between gap-8">
@@ -333,17 +417,24 @@ export function PublicPortal({
             </button>
             <button
               type="button"
+              onClick={() => {
+                setSelectedArticleId(null);
+                setTab('editorial');
+              }}
+              className={`whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 transition-colors duration-150 ${
+                tab === 'editorial' || tab === 'editorial_detail'
+                  ? 'text-[#0A0A0A] dark:text-white border-[#0A0A0A] dark:border-white'
+                  : 'border-transparent hover:text-[#0A0A0A] dark:hover:text-white'
+              }`}
+            >
+              Conseil &amp; Actu
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigateUniverse('customer')}
               className="whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 border-transparent hover:text-[#0A0A0A] dark:hover:text-white transition-colors duration-150"
             >
               Mon compte
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateUniverse('superadmin')}
-              className="whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 border-transparent hover:text-[#0A0A0A] dark:hover:text-white transition-colors duration-150"
-            >
-              Superadmin
             </button>
           </nav>
 
@@ -362,6 +453,7 @@ export function PublicPortal({
             ['home', 'Accueil'],
             ['salons', 'Salons'],
             ['boutique', 'Boutique'],
+            ['editorial', 'Conseil & Actu'],
           ] as [PublicTab, string][]
         ).map(([k, label]) => (
           <button
@@ -369,7 +461,7 @@ export function PublicPortal({
             type="button"
             onClick={() => setTab(k)}
             className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 ${
-              tab === k
+              tab === k || (k === 'editorial' && tab === 'editorial_detail')
                 ? 'bg-[#0A0A0A] text-white dark:bg-white dark:text-[#0A0A0A]'
                 : 'text-[#52525B] dark:text-[#A1A1AA]'
             }`}
@@ -384,18 +476,11 @@ export function PublicPortal({
         >
           Mon compte
         </button>
-        <button
-          type="button"
-          onClick={() => onNavigateUniverse('superadmin')}
-          className="px-3 py-1.5 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] whitespace-nowrap shrink-0"
-        >
-          Superadmin
-        </button>
       </div>
 
       {/* Main Content */}
       <main className="flex-1">
-        <PageTransition pageKey={tab + (selectedSalonId ?? '')}>
+        <PageTransition pageKey={tab + (selectedSalonId ?? '') + (selectedArticleId ?? '')}>
           {tab === 'home' && (
             <div>
               {/* Hero Split with Vercel grid & strong elevation */}
@@ -404,23 +489,21 @@ export function PublicPortal({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
                     <div className="lg:col-span-6 flex flex-col justify-center">
                       <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-4">
-                        Plateforme SaaS &amp; Marketplace · Abidjan, Côte d’Ivoire · Devise XOF
+                        {cms.heroEyebrow}
                       </p>
-                      <h1 className="text-4xl sm:text-5xl lg:text-[3.4rem] font-extrabold tracking-tight leading-[1.06] text-[#0A0A0A] dark:text-white">
-                        Pilotez votre salon avec une précision chirurgicale.
+                      <h1 className="text-3xl sm:text-5xl lg:text-[3.1rem] font-extrabold tracking-tight leading-[1.08] text-[#0A0A0A] dark:text-white">
+                        {cms.heroTitle}
                       </h1>
                       <p className="mt-5 text-base sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-xl leading-relaxed">
-                        HairyCut réunit la gestion complète de vos établissements — caisse, sièges, tickets,
-                        réservations, stocks et commissions — et une marketplace multi-vendeurs ouverte à
-                        tous vos clients.
+                        {cms.heroSubtitle}
                       </p>
                       <div className="mt-8 flex flex-wrap items-center gap-3">
                         <MotionButton size="lg" onClick={() => setTab('salons')}>
-                          Réserver un salon
+                          {cms.heroPrimaryCta}
                           <ArrowRight className="w-4 h-4" />
                         </MotionButton>
                         <MotionButton variant="secondary" size="lg" onClick={() => setTab('boutique')}>
-                          Explorer la boutique
+                          {cms.heroSecondaryCta}
                         </MotionButton>
                         <MotionButton
                           variant="accent"
@@ -443,8 +526,8 @@ export function PublicPortal({
                       <ElevatedCard className="h-full overflow-hidden rounded-2xl p-0" interactive>
                         <div className="relative h-72 sm:h-96 lg:h-full w-full">
                           <SafeImage
-                            src={HERO_IMAGE}
-                            alt="Intérieur architectural d'un salon de coiffure HairyCut à Abidjan"
+                            src={cms.heroImageUrl}
+                            alt={cms.heroTitle}
                             className="w-full h-full"
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex flex-col justify-end p-6">
@@ -466,7 +549,7 @@ export function PublicPortal({
                       { label: 'Salons partenaires', value: String(publishedSalons.length), hint: 'Abidjan & périphérie' },
                       { label: 'Prestations actives', value: String(totalServicesCount), hint: 'Réservation anti-conflit' },
                       { label: 'Produits marketplace', value: String(marketplaceProducts.length), hint: 'Multi-vendeurs vérifiés' },
-                      { label: 'Commission plateforme', value: `${db.platformSettings.marketplaceCommissionRate}%`, hint: 'Configurable par Superadmin' },
+                      { label: 'Paiement boutique', value: 'Espèces', hint: 'À la livraison coordonnée' },
                     ].map((kpi) => (
                       <ElevatedCard key={kpi.label} className="p-5">
                         <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">{kpi.label}</p>
@@ -581,7 +664,14 @@ export function PublicPortal({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {marketplaceProducts.slice(0, 3).map((prod) => {
                     const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
-                    const price = prod.promoPriceXof ?? prod.priceXof;
+                    const publicPrice = computeMarketplacePrice(
+                      prod.promoPriceXof ?? prod.priceXof,
+                      markupPercent
+                    ).publicPriceXof;
+                    const originalPublicPrice = computeMarketplacePrice(
+                      prod.priceXof,
+                      markupPercent
+                    ).publicPriceXof;
                     return (
                       <ElevatedCard key={prod.id} className="overflow-hidden flex flex-col">
                         <div className="aspect-[4/3] w-full overflow-hidden bg-[#F4F4F5] dark:bg-[#141414]">
@@ -600,11 +690,11 @@ export function PublicPortal({
                           <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-3">
                             <div>
                               <span className="text-base font-bold font-mono tabular-nums text-[#0A0A0A] dark:text-white">
-                                {formatXof(price)}
+                                {formatXof(publicPrice)}
                               </span>
                               {prod.promoPriceXof && (
                                 <span className="ml-2 text-xs font-mono line-through text-[#71717A]">
-                                  {formatXof(prod.priceXof)}
+                                  {formatXof(originalPublicPrice)}
                                 </span>
                               )}
                             </div>
@@ -619,6 +709,203 @@ export function PublicPortal({
                   })}
                 </div>
               </section>
+
+              {/* Dynamic CMS: Vision & Features */}
+              {cms.features.some((f) => f.active) && (
+                <section className="border-y-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0A0A0A]">
+                  <div className="max-w-7xl mx-auto px-6 py-16">
+                    <div className="max-w-2xl mb-10">
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                        {cms.visionTitle}
+                      </h2>
+                      <p className="mt-2.5 text-sm sm:text-base text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                        {cms.visionBody}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                      {cms.features
+                        .filter((f) => f.active)
+                        .map((feat, idx) => (
+                          <ElevatedCard key={feat.id} interactive={false} className="p-5 flex flex-col gap-2">
+                            <span className="font-mono text-xs font-semibold text-[#0070F3]">
+                              0{idx + 1}
+                            </span>
+                            <h3 className="text-base font-bold text-[#0A0A0A] dark:text-white">
+                              {feat.title}
+                            </h3>
+                            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                              {feat.description}
+                            </p>
+                          </ElevatedCard>
+                        ))}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Dynamic CMS: Testimonials */}
+              {cms.testimonials.some((t) => t.visible) && (
+                <section className="max-w-7xl mx-auto px-6 py-16">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white mb-8">
+                    {cms.testimonialsTitle}
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {cms.testimonials
+                      .filter((t) => t.visible)
+                      .map((t) => (
+                        <ElevatedCard key={t.id} interactive={false} className="p-6 flex flex-col justify-between gap-4">
+                          <p className="text-sm text-[#3F3F46] dark:text-[#D4D4D8] leading-relaxed">
+                            « {t.quote} »
+                          </p>
+                          <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                            <p className="text-sm font-bold">{t.author}</p>
+                            <p className="text-xs text-[#71717A]">{t.role}</p>
+                          </div>
+                        </ElevatedCard>
+                      ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Dynamic CMS: Conseil & Actu preview */}
+              {publishedArticles.length > 0 && (
+                <section className="max-w-7xl mx-auto px-6 py-16">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                    <div>
+                      <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-1.5">
+                        Espace éditorial
+                      </p>
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                        {cms.newsTitle}
+                      </h2>
+                    </div>
+                    <MotionButton variant="secondary" size="sm" onClick={() => setTab('editorial')}>
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Tous les articles ({publishedArticles.length})
+                    </MotionButton>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {publishedArticles.slice(0, 3).map((art) => (
+                      <ElevatedCard
+                        key={art.id}
+                        className="overflow-hidden flex flex-col cursor-pointer"
+                        onClick={() => openArticle(art.id)}
+                      >
+                        {art.imageUrl && (
+                          <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414] overflow-hidden">
+                            <SafeImage src={art.imageUrl} alt={art.title} className="w-full h-full" />
+                          </div>
+                        )}
+                        <div className="p-5 flex-1 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                            <span className="text-[#0070F3] truncate">{art.tag}</span>
+                            <span className="text-[#71717A] shrink-0">
+                              {art.readTimeMin ?? 3} min
+                            </span>
+                          </div>
+                          <h3 className="text-base font-bold leading-snug line-clamp-2">{art.title}</h3>
+                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed line-clamp-3 flex-1">
+                            {art.summary}
+                          </p>
+                          <div className="pt-2 text-xs font-semibold text-[#0A0A0A] dark:text-white inline-flex items-center gap-1">
+                            Lire l’article <ArrowRight className="w-3.5 h-3.5" />
+                          </div>
+                        </div>
+                      </ElevatedCard>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Dynamic CMS: Business Model */}
+              {(cms.revenuePillars ?? []).some((p) => p.active) && (
+                <section className="border-y-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0D0D0D]">
+                  <div className="max-w-7xl mx-auto px-6 py-16">
+                    <div className="max-w-2xl mb-10">
+                      <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-2">
+                        Croissance durable
+                      </p>
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                        {cms.businessModelTitle}
+                      </h2>
+                      <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                        {cms.businessModelSubtitle}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                      {(cms.revenuePillars ?? [])
+                        .filter((p) => p.active)
+                        .map((pillar, idx) => (
+                          <ElevatedCard key={pillar.id} interactive={false} className="p-5 flex flex-col gap-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs text-[#71717A]">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              {pillar.badge && (
+                                <span className="text-[11px] font-mono text-[#0070F3]">
+                                  {pillar.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-start gap-2">
+                              <TrendingUp className="w-4 h-4 text-[#0A0A0A] dark:text-white shrink-0 mt-0.5" />
+                              <h3 className="text-sm font-bold leading-snug">{pillar.title}</h3>
+                            </div>
+                            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                              {pillar.description}
+                            </p>
+                          </ElevatedCard>
+                        ))}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Dynamic CMS: Ambition & Closing Manifesto */}
+              {cms.ambitionTitle && (
+                <section className="max-w-7xl mx-auto px-6 py-20">
+                  <ElevatedCard
+                    interactive={false}
+                    className="p-8 sm:p-12 bg-[#0A0A0A] dark:bg-[#111111] text-white border-[#27272A] relative overflow-hidden"
+                  >
+                    <div className="relative z-10 max-w-3xl space-y-5">
+                      <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#60A5FA]">
+                        <Globe className="w-4 h-4" />
+                        Côte d’Ivoire · Afrique francophone
+                      </div>
+                      <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+                        {cms.ambitionTitle}
+                      </h2>
+                      <p className="text-sm sm:text-base text-[#D4D4D8] leading-relaxed">
+                        {cms.ambitionBody}
+                      </p>
+                      {cms.ambitionTagline && (
+                        <p className="pt-2 text-xs sm:text-sm font-medium text-[#A1A1AA] border-t border-[#27272A]">
+                          {cms.ambitionTagline}
+                        </p>
+                      )}
+                      <div className="pt-2 flex flex-wrap gap-3">
+                        <MotionButton
+                          variant="accent"
+                          size="lg"
+                          onClick={onOpenSignup}
+                        >
+                          {cms.ambitionCta || 'Inscrire mon salon'}
+                          <ArrowRight className="w-4 h-4" />
+                        </MotionButton>
+                        <MotionButton
+                          variant="secondary"
+                          size="lg"
+                          onClick={() => setTab('editorial')}
+                          className="!bg-white/10 !text-white !border-white/20 hover:!bg-white/15"
+                        >
+                          Lire Conseil &amp; Actu
+                        </MotionButton>
+                      </div>
+                    </div>
+                  </ElevatedCard>
+                </section>
+              )}
             </div>
           )}
 
@@ -648,6 +935,17 @@ export function PublicPortal({
                     value={communeFilter}
                     onChange={setCommuneFilter}
                     options={communes.map((c) => ({ value: c, label: c === 'all' ? 'Toutes' : c }))}
+                  />
+                  <SegmentedControl
+                    layoutId="audience-filter"
+                    value={audienceFilter}
+                    onChange={setAudienceFilter}
+                    options={[
+                      { value: 'all', label: 'Tous' },
+                      { value: 'homme', label: 'Homme' },
+                      { value: 'dame', label: 'Dame' },
+                      { value: 'enfant', label: 'Enfant' },
+                    ]}
                   />
                 </div>
               </div>
@@ -695,19 +993,46 @@ export function PublicPortal({
                           <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA] flex-1">
                             {salon.description}
                           </p>
-                          <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                          <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2">
                             <span className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
                               {services.length} prestations
                             </span>
-                            <MotionButton
-                              size="sm"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                openBookingFor(salon);
-                              }}
-                            >
-                              Prendre rendez-vous
-                            </MotionButton>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  onUpdateDb(toggleFavoriteSalon(db, salon.id));
+                                  onNotify(
+                                    clientPrefs.favoriteSalonIds.includes(salon.id)
+                                      ? 'Salon retiré des favoris.'
+                                      : 'Salon ajouté aux favoris.',
+                                    'info'
+                                  );
+                                }}
+                                className={`p-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] cursor-pointer ${
+                                  clientPrefs.favoriteSalonIds.includes(salon.id)
+                                    ? 'text-[#E11D48]'
+                                    : 'text-[#71717A] hover:text-[#E11D48]'
+                                }`}
+                                aria-label="Favori salon"
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${
+                                    clientPrefs.favoriteSalonIds.includes(salon.id) ? 'fill-current' : ''
+                                  }`}
+                                />
+                              </button>
+                              <MotionButton
+                                size="sm"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  openBookingFor(salon);
+                                }}
+                              >
+                                Prendre rendez-vous
+                              </MotionButton>
+                            </div>
                           </div>
                         </div>
                       </ElevatedCard>
@@ -760,14 +1085,61 @@ export function PublicPortal({
                         </div>
                         <div className="flex items-center gap-2">
                           <Star className="w-4 h-4 shrink-0" />
-                          <span>{selectedSalon.seatCount} sièges disponibles</span>
+                          <span>
+                            {selectedSalon.seatCount} sièges disponibles
+                            {selectedSalon.audiences?.length
+                              ? ` · ${selectedSalon.audiences
+                                  .map((a) => (a === 'homme' ? 'Homme' : a === 'dame' ? 'Dame' : 'Enfant'))
+                                  .join(' · ')}`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Phone className="w-4 h-4 shrink-0" />
+                          <a href={`tel:${selectedSalon.phone.replace(/\s+/g, '')}`} className="hover:underline">
+                            {selectedSalon.phone}
+                          </a>
                         </div>
                       </div>
+                      {selectedSalon.openingHours?.length > 0 && (
+                        <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-[#71717A]">
+                          {selectedSalon.openingHours.slice(0, 6).map((h) => (
+                            <div key={h.day} className="flex justify-between">
+                              <span>{h.day.slice(0, 3)}</span>
+                              <span className="font-mono">{h.closed ? 'Fermé' : `${h.open}-${h.close}`}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <MotionButton size="lg" className="mt-6 w-full" onClick={() => openBookingFor(selectedSalon)}>
-                      <Calendar className="w-4 h-4" />
-                      Réserver un créneau
-                    </MotionButton>
+                    <div className="mt-6 flex gap-2">
+                      <MotionButton size="lg" className="flex-1" onClick={() => openBookingFor(selectedSalon)}>
+                        <Calendar className="w-4 h-4" />
+                        Réserver un créneau
+                      </MotionButton>
+                      <MotionButton
+                        variant="secondary"
+                        size="lg"
+                        onClick={() => {
+                          onUpdateDb(toggleFavoriteSalon(db, selectedSalon.id));
+                          onNotify(
+                            clientPrefs.favoriteSalonIds.includes(selectedSalon.id)
+                              ? 'Salon retiré des favoris.'
+                              : 'Salon ajouté aux favoris.',
+                            'info'
+                          );
+                        }}
+                        aria-label="Ajouter aux favoris"
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            clientPrefs.favoriteSalonIds.includes(selectedSalon.id)
+                              ? 'text-[#E11D48] fill-current'
+                              : ''
+                          }`}
+                        />
+                      </MotionButton>
+                    </div>
                   </ElevatedCard>
                 </div>
               </div>
@@ -858,7 +1230,14 @@ export function PublicPortal({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredProducts.map((prod) => {
                   const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
-                  const price = prod.promoPriceXof ?? prod.priceXof;
+                  const publicPrice = computeMarketplacePrice(
+                    prod.promoPriceXof ?? prod.priceXof,
+                    markupPercent
+                  ).publicPriceXof;
+                  const originalPublicPrice = computeMarketplacePrice(
+                    prod.priceXof,
+                    markupPercent
+                  ).publicPriceXof;
                   return (
                     <ElevatedCard key={prod.id} className="overflow-hidden flex flex-col">
                       <div className="aspect-[4/3] w-full overflow-hidden">
@@ -881,18 +1260,44 @@ export function PublicPortal({
                         <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
                           <div>
                             <span className="font-mono font-bold tabular-nums text-[#0A0A0A] dark:text-white">
-                              {formatXof(price)}
+                              {formatXof(publicPrice)}
                             </span>
                             {prod.promoPriceXof && (
                               <span className="ml-2 text-xs font-mono line-through text-[#71717A]">
-                                {formatXof(prod.priceXof)}
+                                {formatXof(originalPublicPrice)}
                               </span>
                             )}
                           </div>
-                          <MotionButton size="sm" disabled={prod.stockQty <= 0} onClick={() => addToCart(prod)}>
-                            <Plus className="w-3.5 h-3.5" />
-                            {prod.stockQty > 0 ? 'Ajouter' : 'Épuisé'}
-                          </MotionButton>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateDb(toggleFavoriteProduct(db, prod.id));
+                                onNotify(
+                                  clientPrefs.favoriteProductIds.includes(prod.id)
+                                    ? 'Produit retiré des favoris.'
+                                    : 'Produit ajouté aux favoris.',
+                                  'info'
+                                );
+                              }}
+                              className={`p-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] cursor-pointer ${
+                                clientPrefs.favoriteProductIds.includes(prod.id)
+                                  ? 'text-[#E11D48]'
+                                  : 'text-[#71717A] hover:text-[#E11D48]'
+                              }`}
+                              aria-label="Favori produit"
+                            >
+                              <Heart
+                                className={`w-3.5 h-3.5 ${
+                                  clientPrefs.favoriteProductIds.includes(prod.id) ? 'fill-current' : ''
+                                }`}
+                              />
+                            </button>
+                            <MotionButton size="sm" disabled={prod.stockQty <= 0} onClick={() => addToCart(prod)}>
+                              <Plus className="w-3.5 h-3.5" />
+                              {prod.stockQty > 0 ? 'Ajouter' : 'Épuisé'}
+                            </MotionButton>
+                          </div>
                         </div>
                       </div>
                     </ElevatedCard>
@@ -901,28 +1306,272 @@ export function PublicPortal({
               </div>
             </section>
           )}
+
+          {tab === 'editorial' && (
+            <section className="max-w-7xl mx-auto px-6 py-12 space-y-10">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                <div className="max-w-2xl">
+                  <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-2">
+                    Espace éditorial · Communauté &amp; expertise
+                  </p>
+                  <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0A0A0A] dark:text-white">
+                    {cms.editorialTitle || 'Conseil & Actu'}
+                  </h1>
+                  <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                    {cms.editorialSubtitle}
+                  </p>
+                </div>
+                <div className="relative w-full lg:w-72">
+                  <Search className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={editorialQuery}
+                    onChange={(e) => setEditorialQuery(e.target.value)}
+                    placeholder="Rechercher un article, soin..."
+                    className={`${INPUT_CLASS} pl-9`}
+                  />
+                </div>
+              </div>
+
+              {/* Theme filter row */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-[#E4E4E7] dark:border-[#27272A] pb-4">
+                <button
+                  type="button"
+                  onClick={() => setEditorialTheme('all')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+                    editorialTheme === 'all'
+                      ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] dark:bg-white dark:text-[#0A0A0A] dark:border-white'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#0A0A0A] dark:hover:border-white'
+                  }`}
+                >
+                  Toutes les rubriques ({publishedArticles.length})
+                </button>
+                {editorialThemes.map((theme) => (
+                  <button
+                    key={theme}
+                    type="button"
+                    onClick={() => setEditorialTheme(theme)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+                      editorialTheme === theme
+                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] dark:bg-white dark:text-[#0A0A0A] dark:border-white'
+                        : 'border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#0A0A0A] dark:hover:border-white'
+                    }`}
+                  >
+                    {theme}
+                  </button>
+                ))}
+              </div>
+
+              {/* Featured article banner when unfiltered */}
+              {editorialTheme === 'all' && !editorialQuery.trim() && (() => {
+                const featured =
+                  publishedArticles.find((a) => a.featured) ?? publishedArticles[0];
+                if (!featured) return null;
+                return (
+                  <ElevatedCard
+                    className="overflow-hidden grid grid-cols-1 lg:grid-cols-12 cursor-pointer"
+                    onClick={() => openArticle(featured.id)}
+                  >
+                    <div className="lg:col-span-6 aspect-[16/10] lg:aspect-auto bg-[#F4F4F5] dark:bg-[#141414]">
+                      <SafeImage src={featured.imageUrl} alt={featured.title} className="w-full h-full" />
+                    </div>
+                    <div className="lg:col-span-6 p-7 sm:p-10 flex flex-col justify-center gap-4">
+                      <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                        <span className="text-[#0070F3] font-semibold">À la une · {featured.tag}</span>
+                        <span className="text-[#71717A]">{featured.publishedAt}</span>
+                        <span className="text-[#71717A]">{featured.readTimeMin ?? 4} min de lecture</span>
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-snug">
+                        {featured.title}
+                      </h2>
+                      <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                        {featured.summary}
+                      </p>
+                      <div className="flex items-center justify-between pt-2">
+                        <span className="text-xs text-[#71717A]">
+                          {featured.authorName || 'Équipe Éditoriale HairyCut'}
+                        </span>
+                        <span className="text-xs font-bold inline-flex items-center gap-1.5 text-[#0A0A0A] dark:text-white">
+                          Lire le guide <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </ElevatedCard>
+                );
+              })()}
+
+              {/* Articles grid */}
+              {filteredArticles.length === 0 ? (
+                <ElevatedCard interactive={false} className="p-10 text-center space-y-2">
+                  <p className="text-sm font-semibold">Aucun article trouvé</p>
+                  <p className="text-xs text-[#71717A]">
+                    Essayez un autre mot-clé ou affichez toutes les rubriques.
+                  </p>
+                </ElevatedCard>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredArticles.map((art) => (
+                    <ElevatedCard
+                      key={art.id}
+                      className="overflow-hidden flex flex-col cursor-pointer"
+                      onClick={() => openArticle(art.id)}
+                    >
+                      {art.imageUrl && (
+                        <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414]">
+                          <SafeImage src={art.imageUrl} alt={art.title} className="w-full h-full" />
+                        </div>
+                      )}
+                      <div className="p-5 flex-1 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                          <span className="text-[#0070F3] truncate">{art.tag}</span>
+                          <span className="text-[#71717A] shrink-0">{art.readTimeMin ?? 3} min</span>
+                        </div>
+                        <h3 className="text-base font-bold leading-snug">{art.title}</h3>
+                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed flex-1">
+                          {art.summary}
+                        </p>
+                        <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-[11px]">
+                          <span className="text-[#71717A] truncate">
+                            {art.authorName || 'Équipe Éditoriale'} · {art.publishedAt}
+                          </span>
+                          <span className="font-semibold text-[#0A0A0A] dark:text-white inline-flex items-center gap-1 shrink-0">
+                            Lire <ArrowRight className="w-3 h-3" />
+                          </span>
+                        </div>
+                      </div>
+                    </ElevatedCard>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'editorial_detail' && selectedArticle && (
+            <article className="max-w-4xl mx-auto px-6 py-12 space-y-8">
+              <MotionButton variant="ghost" size="sm" onClick={() => setTab('editorial')}>
+                <ArrowLeft className="w-4 h-4" />
+                Retour à Conseil &amp; Actu
+              </MotionButton>
+
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                  <span className="text-[#0070F3] font-semibold">{selectedArticle.tag}</span>
+                  <span className="text-[#71717A]">·</span>
+                  <span className="text-[#71717A]">{selectedArticle.publishedAt}</span>
+                  <span className="text-[#71717A]">·</span>
+                  <span className="text-[#71717A]">
+                    {selectedArticle.readTimeMin ?? 3} min de lecture
+                  </span>
+                </div>
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-[#0A0A0A] dark:text-white">
+                  {selectedArticle.title}
+                </h1>
+                <p className="text-base text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                  {selectedArticle.summary}
+                </p>
+                <p className="text-xs font-medium text-[#71717A]">
+                  Par {selectedArticle.authorName || 'Équipe Éditoriale HairyCut'}
+                </p>
+              </div>
+
+              {selectedArticle.imageUrl && (
+                <div className="aspect-[16/9] w-full rounded-2xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414]">
+                  <SafeImage src={selectedArticle.imageUrl} alt={selectedArticle.title} className="w-full h-full" />
+                </div>
+              )}
+
+              <ElevatedCard interactive={false} className="p-7 sm:p-10 space-y-4">
+                {(selectedArticle.body || selectedArticle.summary)
+                  .split(/\n{2,}/)
+                  .map((para) => para.trim())
+                  .filter(Boolean)
+                  .map((para, idx) => (
+                    <p
+                      key={idx}
+                      className="text-sm sm:text-base text-[#27272A] dark:text-[#E4E4E7] leading-relaxed whitespace-pre-line"
+                    >
+                      {para}
+                    </p>
+                  ))}
+              </ElevatedCard>
+
+              <ElevatedCard interactive={false} className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#F4F4F5] dark:bg-[#141414]">
+                <div>
+                  <h3 className="text-base font-bold">Passer de la lecture à l’action</h3>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                    Réservez un soin en salon partenaire ou commandez vos essentiels capillaires.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <MotionButton size="sm" onClick={() => setTab('salons')}>
+                    Trouver un salon
+                  </MotionButton>
+                  <MotionButton variant="secondary" size="sm" onClick={() => setTab('boutique')}>
+                    Voir la boutique
+                  </MotionButton>
+                </div>
+              </ElevatedCard>
+
+              {publishedArticles.filter((a) => a.id !== selectedArticle.id).length > 0 && (
+                <div className="pt-4 space-y-4">
+                  <h2 className="text-xl font-bold">Autres lectures recommandées</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {publishedArticles
+                      .filter((a) => a.id !== selectedArticle.id)
+                      .slice(0, 2)
+                      .map((related) => (
+                        <ElevatedCard
+                          key={related.id}
+                          className="p-5 cursor-pointer space-y-1.5"
+                          onClick={() => openArticle(related.id)}
+                        >
+                          <p className="text-[11px] font-mono text-[#0070F3]">
+                            {related.tag} · {related.readTimeMin ?? 3} min
+                          </p>
+                          <h3 className="text-sm font-bold leading-snug">{related.title}</h3>
+                          <p className="text-xs text-[#71717A] line-clamp-2">{related.summary}</p>
+                        </ElevatedCard>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </article>
+          )}
         </PageTransition>
       </main>
 
       {/* Footer */}
       <footer className="border-t-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0A0A0A]">
-        <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#52525B] dark:text-[#A1A1AA]">
-          <div className="flex flex-wrap items-center gap-3">
-            <BrandLogo size="sm" />
-            <span>·</span>
-            <span>Abidjan, Côte d’Ivoire</span>
-            <span>·</span>
-            <span>XOF (Franc CFA)</span>
-            <span>·</span>
-            <span>Africa/Abidjan</span>
+        <div className="max-w-7xl mx-auto px-6 py-8 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+            <div className="flex flex-wrap items-center gap-3">
+              <BrandLogo size="sm" />
+              <span>·</span>
+              <span>Abidjan, Côte d’Ivoire</span>
+              <span>·</span>
+              <span>XOF (Franc CFA)</span>
+              <span>·</span>
+              <span>Africa/Abidjan</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 font-medium">
+              <button type="button" onClick={() => setTab('salons')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+                Salons
+              </button>
+              <button type="button" onClick={() => setTab('boutique')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+                Boutique
+              </button>
+              <button type="button" onClick={() => setTab('editorial')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+                Conseil &amp; Actu
+              </button>
+              <PWAInstallButton size="sm" />
+              <MotionButton variant="secondary" size="sm" onClick={onToggleTheme}>
+                {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {darkMode ? 'Thème clair' : 'Thème sombre'}
+              </MotionButton>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <PWAInstallButton size="sm" />
-            <MotionButton variant="secondary" size="sm" onClick={onToggleTheme}>
-              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {darkMode ? 'Thème clair' : 'Thème sombre'}
-            </MotionButton>
-          </div>
+          <p className="text-[11px] text-[#71717A] border-t border-[#E4E4E7] dark:border-[#27272A] pt-4">
+            Une plateforme. Des professionnels. Un univers capillaire connecté.
+          </p>
         </div>
       </footer>
 
@@ -1145,7 +1794,7 @@ export function PublicPortal({
                 value={checkoutMode}
                 onChange={setCheckoutMode}
                 options={[
-                  { value: 'seller_delivery', label: 'Livraison vendeur' },
+                  { value: 'seller_delivery', label: 'Livraison coordonnée' },
                   { value: 'pickup', label: 'Retrait au salon' },
                 ]}
               />
@@ -1172,10 +1821,10 @@ export function PublicPortal({
                   onChange={(e) => setCheckoutPayment(e.target.value as typeof checkoutPayment)}
                   className={INPUT_CLASS}
                 >
-                  <option value="wave">Wave (confirmation manuelle / webhook)</option>
+                  <option value="cash">Espèces à la livraison (coordonné par la plateforme)</option>
+                  <option value="wave">Wave Côte d’Ivoire</option>
                   <option value="orange_money">Orange Money</option>
                   <option value="mtn_momo">MTN MoMo</option>
-                  <option value="cash">Espèces à la livraison / retrait</option>
                 </select>
               </div>
             </div>
@@ -1195,7 +1844,7 @@ export function PublicPortal({
               </div>
               <p className="text-[11px] text-[#71717A] flex items-center gap-1.5 pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                Paiement vérifié côté vendeur — aucune confirmation simulée.
+                Livraison et encaissement coordonnés directement par l’équipe Hair&amp;Cuts 225.
               </p>
             </div>
 

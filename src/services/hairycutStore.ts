@@ -1,7 +1,12 @@
-import { createSeedDatabase } from '../data/seedData';
+import {
+  createDefaultCms,
+  createDefaultCustomerPreferences,
+  createSeedDatabase,
+} from '../data/seedData';
 import type {
   BookingRecord,
   BookingStatus,
+  CustomerPreferences,
   CustomerRecord,
   Establishment,
   EstablishmentRole,
@@ -13,8 +18,10 @@ import type {
   PaymentMethod,
   ProductItem,
   ProductModerationStatus,
+  SalonAudience,
   SeatStatus,
   ServiceItem,
+  SiteCmsContent,
   StaffMember,
   SubscriptionPlan,
   SubscriptionPlanId,
@@ -23,6 +30,47 @@ import type {
   VendorSubOrder,
 } from '../types/domain';
 import { addMinutesToTime, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
+
+export function sanitizeProductImageUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/assets/') || trimmed.startsWith('/src/assets/')) {
+    return trimmed;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    // Reject oversized embedded images (> ~2.1M base64 chars ≈ 1.5MB binary)
+    return trimmed.length <= 2_200_000 ? trimmed : undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Computes the public boutique price with the platform's percentage markup added ON TOP
+ * of the salon vendor's base price (default: +40% webmaster margin).
+ */
+export function computeMarketplacePrice(
+  vendorBasePriceXof: number,
+  markupPercent = 40
+): { vendorPriceXof: number; markupXof: number; publicPriceXof: number; markupPercent: number } {
+  const safeBase = Math.max(0, Math.round(vendorBasePriceXof));
+  const safePercent = Math.max(0, Math.round(markupPercent));
+  const publicPriceXof = Math.round((safeBase * (100 + safePercent)) / 100);
+  return {
+    vendorPriceXof: safeBase,
+    markupXof: publicPriceXof - safeBase,
+    publicPriceXof,
+    markupPercent: safePercent,
+  };
+}
 
 const STORAGE_KEY = 'hairycut_saas_db_v1';
 
@@ -581,9 +629,10 @@ export function createMarketplaceOrder(
     const est = db.establishments.find((e) => e.id === prod.establishmentId);
     if (!est) throw new Error('Salon vendeur introuvable.');
 
-    const unitPriceXof = Math.round(prod.promoPriceXof ?? prod.priceXof);
+    const vendorUnitPriceXof = Math.round(prod.promoPriceXof ?? prod.priceXof);
+    const { publicPriceXof: unitPriceXof, markupXof } = computeMarketplacePrice(vendorUnitPriceXof, commRate);
     const lineTotalXof = unitPriceXof * qty;
-    const platformCommissionXof = Math.round((lineTotalXof * commRate) / 100);
+    const platformCommissionXof = markupXof * qty;
 
     nextProducts[idx] = { ...prod, stockQty: prod.stockQty - qty, updatedAt: nowIso };
     nextMovements.unshift({
@@ -606,6 +655,7 @@ export function createMarketplaceOrder(
       productName: prod.name,
       establishmentId: est.id,
       establishmentName: est.name,
+      vendorUnitPriceXof,
       unitPriceXof,
       qty,
       lineTotalXof,
@@ -1040,6 +1090,7 @@ export function createProductItem(
     priceXof: number;
     stockQty: number;
     lowStockThreshold: number;
+    imageUrl?: string;
     publishedToMarketplace: boolean;
   }
 ): HairyCutDatabase {
@@ -1050,6 +1101,7 @@ export function createProductItem(
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
+  const safeImageUrl = sanitizeProductImageUrl(input.imageUrl);
   const prod: ProductItem = {
     id: generateId('prd'),
     establishmentId: input.establishmentId,
@@ -1060,6 +1112,7 @@ export function createProductItem(
     priceXof: Math.round(input.priceXof),
     stockQty: Math.max(0, Math.round(input.stockQty)),
     lowStockThreshold: Math.max(1, Math.round(input.lowStockThreshold)),
+    imageUrl: safeImageUrl,
     publishedToMarketplace: input.publishedToMarketplace,
     moderationStatus: input.publishedToMarketplace ? 'pending' : 'approved',
     rating: 5,
@@ -1067,15 +1120,31 @@ export function createProductItem(
     createdAt: now,
     updatedAt: now,
   };
+  const nextNotifications = input.publishedToMarketplace
+    ? [
+        {
+          id: generateId('ntf'),
+          title: 'Nouveau produit à valider',
+          message: `${prod.name} (prix salon ${prod.priceXof} FCFA) soumis pour la boutique.`,
+          channel: 'in_app' as const,
+          status: 'unread' as const,
+          target: 'superadmin' as const,
+          establishmentId: input.establishmentId,
+          createdAt: now,
+        },
+        ...db.notifications,
+      ]
+    : db.notifications;
+
   return appendAudit(
-    { ...db, products: [prod, ...db.products] },
+    { ...db, products: [prod, ...db.products], notifications: nextNotifications },
     {
       actorName: 'Vendeur',
       actorRole: 'owner',
       action: 'PRODUCT_CREATED',
       entityType: 'product',
       entityId: prod.id,
-      details: `${prod.name} (${prod.priceXof} FCFA, stock ${prod.stockQty}).`,
+      details: `${prod.name} (${prod.priceXof} FCFA salon, stock ${prod.stockQty}${input.publishedToMarketplace ? ', soumis validation webmaster' : ''}).`,
       establishmentId: input.establishmentId,
     }
   );
@@ -1551,5 +1620,333 @@ export function createAdditionalEstablishment(
 
   return { db: nextDb, establishment };
 }
+
+export function updateEstablishmentProfile(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    phone?: string;
+    email?: string;
+    commune?: string;
+    address?: string;
+    audiences?: SalonAudience[];
+    serviceCategories?: string[];
+    seatCount?: number;
+    seatLabels?: string[];
+    isPublished?: boolean;
+    markOnboardingComplete?: boolean;
+  },
+  actorName = 'Propriétaire'
+): HairyCutDatabase {
+  const est = assertEstablishmentAccess(db, establishmentId);
+  const nextSeatCount =
+    patch.seatCount != null ? Math.max(1, Math.min(30, Math.round(patch.seatCount))) : est.seatCount;
+
+  const currentSeats = db.seats
+    .filter((s) => s.establishmentId === est.id)
+    .sort((a, b) => a.number - b.number);
+  const otherSeats = db.seats.filter((s) => s.establishmentId !== est.id);
+
+  let updatedEstSeats = currentSeats;
+  if (patch.seatCount != null || patch.seatLabels) {
+    updatedEstSeats = Array.from({ length: nextSeatCount }, (_, idx) => {
+      const existing = currentSeats[idx];
+      const customLabel = patch.seatLabels?.[idx]?.trim();
+      if (existing) {
+        return {
+          ...existing,
+          number: idx + 1,
+          label: customLabel || existing.label,
+        };
+      }
+      return {
+        id: generateId(`seat_${idx + 1}`),
+        establishmentId: est.id,
+        number: idx + 1,
+        label: customLabel || `Siège ${String(idx + 1).padStart(2, '0')}`,
+        status: 'free' as SeatStatus,
+      };
+    });
+  }
+
+  const nextOnboarding = patch.markOnboardingComplete
+    ? {
+        infoCompleted: true,
+        servicesCompleted: true,
+        teamCompleted: true,
+        hoursCompleted: true,
+        cashCompleted: true,
+        published: patch.isPublished ?? true,
+      }
+    : est.onboarding;
+
+  const updatedEst: Establishment = {
+    ...est,
+    name: patch.name?.trim() || est.name,
+    description: patch.description?.trim() ?? est.description,
+    phone: patch.phone?.trim() ?? est.phone,
+    email: patch.email?.trim() ?? est.email,
+    commune: patch.commune?.trim() || est.commune,
+    address: patch.address?.trim() || est.address,
+    audiences: patch.audiences ?? est.audiences,
+    serviceCategories: patch.serviceCategories ?? est.serviceCategories,
+    seatCount: nextSeatCount,
+    isPublished: patch.isPublished ?? est.isPublished,
+    onboarding: nextOnboarding,
+  };
+
+  return appendAudit(
+    {
+      ...db,
+      establishments: db.establishments.map((e) => (e.id === est.id ? updatedEst : e)),
+      seats: [...otherSeats, ...updatedEstSeats],
+    },
+    {
+      actorName,
+      actorRole: 'owner',
+      action: patch.markOnboardingComplete ? 'ONBOARDING_COMPLETED' : 'ESTABLISHMENT_UPDATED',
+      entityType: 'establishment',
+      entityId: est.id,
+      details: patch.markOnboardingComplete
+        ? `Onboarding 3 étapes finalisé pour ${updatedEst.name} (${nextSeatCount} chaises).`
+        : `Paramètres du salon ${updatedEst.name} mis à jour.`,
+      establishmentId: est.id,
+    }
+  );
+}
+
+export function webmasterUpdateOrderStatus(
+  db: HairyCutDatabase,
+  orderId: string,
+  status: OrderStatus,
+  actorName = 'Webmaster'
+): HairyCutDatabase {
+  const order = db.orders.find((o) => o.id === orderId);
+  if (!order) throw new Error('Commande introuvable.');
+  const nowIso = new Date().toISOString();
+  return appendAudit(
+    {
+      ...db,
+      orders: db.orders.map((o) =>
+        o.id !== orderId
+          ? o
+          : {
+              ...o,
+              paymentStatus: status === 'delivered' ? 'confirmed' : o.paymentStatus,
+              subOrders: o.subOrders.map((s) => ({ ...s, status, updatedAt: nowIso })),
+            }
+      ),
+    },
+    {
+      actorName,
+      actorRole: 'super_admin',
+      action: 'WEBMASTER_ORDER_STATUS',
+      entityType: 'order',
+      entityId: order.reference,
+      details: `Statut livraison/encaissement webmaster : ${status}.`,
+    }
+  );
+}
+
+export function updateProductItem(
+  db: HairyCutDatabase,
+  productId: string,
+  establishmentId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    category?: string;
+    priceXof?: number;
+    stockQty?: number;
+    imageUrl?: string;
+    publishedToMarketplace?: boolean;
+  },
+  actorName = 'Propriétaire'
+): HairyCutDatabase {
+  const existing = db.products.find((p) => p.id === productId && p.establishmentId === establishmentId);
+  if (!existing) throw new Error('Produit introuvable pour cet établissement.');
+  const safeImageUrl =
+    patch.imageUrl !== undefined
+      ? patch.imageUrl.trim()
+        ? sanitizeProductImageUrl(patch.imageUrl)
+        : undefined
+      : existing.imageUrl;
+  const republished = Boolean(patch.publishedToMarketplace) && !existing.publishedToMarketplace;
+  const updated: ProductItem = {
+    ...existing,
+    name: patch.name?.trim() || existing.name,
+    description: patch.description?.trim() ?? existing.description,
+    category: patch.category?.trim() || existing.category,
+    priceXof: patch.priceXof != null ? Math.max(0, Math.round(patch.priceXof)) : existing.priceXof,
+    stockQty: patch.stockQty != null ? Math.max(0, Math.round(patch.stockQty)) : existing.stockQty,
+    imageUrl: safeImageUrl,
+    publishedToMarketplace: patch.publishedToMarketplace ?? existing.publishedToMarketplace,
+    moderationStatus: republished ? 'pending' : existing.moderationStatus,
+    updatedAt: new Date().toISOString(),
+  };
+  return appendAudit(
+    {
+      ...db,
+      products: db.products.map((p) => (p.id === productId ? updated : p)),
+    },
+    {
+      actorName,
+      actorRole: 'owner',
+      action: 'PRODUCT_UPDATED',
+      entityType: 'product',
+      entityId: updated.id,
+      details: `Mise à jour produit ${updated.name} (${updated.priceXof} FCFA, stock ${updated.stockQty}).`,
+      establishmentId,
+    }
+  );
+}
+
+export function deleteProductItem(
+  db: HairyCutDatabase,
+  productId: string,
+  establishmentId: string,
+  actorName = 'Propriétaire'
+): HairyCutDatabase {
+  const existing = db.products.find((p) => p.id === productId && p.establishmentId === establishmentId);
+  if (!existing) throw new Error('Produit introuvable pour cet établissement.');
+  return appendAudit(
+    {
+      ...db,
+      products: db.products.filter((p) => p.id !== productId),
+    },
+    {
+      actorName,
+      actorRole: 'owner',
+      action: 'PRODUCT_DELETED',
+      entityType: 'product',
+      entityId: productId,
+      details: `Suppression du produit ${existing.name}.`,
+      establishmentId,
+    }
+  );
+}
+
+export function approveSalonPublication(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  published: boolean,
+  actorName = 'Webmaster'
+): HairyCutDatabase {
+  const est = db.establishments.find((e) => e.id === establishmentId);
+  if (!est) throw new Error('Salon introuvable.');
+  return appendAudit(
+    {
+      ...db,
+      establishments: db.establishments.map((e) =>
+        e.id === establishmentId
+          ? { ...e, isPublished: published, onboarding: { ...e.onboarding, published } }
+          : e
+      ),
+    },
+    {
+      actorName,
+      actorRole: 'super_admin',
+      action: published ? 'SALON_APPROVED_PUBLISHED' : 'SALON_UNPUBLISHED',
+      entityType: 'establishment',
+      entityId: est.id,
+      details: `${est.name} ${published ? 'validé et publié sur la marketplace' : 'retiré de la publication publique'}.`,
+      establishmentId: est.id,
+    }
+  );
+}
+
+export function getEffectiveCms(db: HairyCutDatabase): SiteCmsContent {
+  const defaults = createDefaultCms();
+  if (!db.cms) return defaults;
+  return {
+    ...defaults,
+    ...db.cms,
+    editorialTitle: db.cms.editorialTitle || defaults.editorialTitle,
+    editorialSubtitle: db.cms.editorialSubtitle || defaults.editorialSubtitle,
+    businessModelTitle: db.cms.businessModelTitle || defaults.businessModelTitle,
+    businessModelSubtitle: db.cms.businessModelSubtitle || defaults.businessModelSubtitle,
+    revenuePillars:
+      Array.isArray(db.cms.revenuePillars) && db.cms.revenuePillars.length > 0
+        ? db.cms.revenuePillars
+        : defaults.revenuePillars,
+    ambitionTitle: db.cms.ambitionTitle || defaults.ambitionTitle,
+    ambitionBody: db.cms.ambitionBody || defaults.ambitionBody,
+    ambitionTagline: db.cms.ambitionTagline || defaults.ambitionTagline,
+    ambitionCta: db.cms.ambitionCta || defaults.ambitionCta,
+  };
+}
+
+export function updateCmsContent(
+  db: HairyCutDatabase,
+  nextCms: SiteCmsContent,
+  actorName = 'Webmaster'
+): HairyCutDatabase {
+  const fallback = createDefaultCms();
+  const sanitizedHero = sanitizeProductImageUrl(nextCms.heroImageUrl) ?? fallback.heroImageUrl;
+  const cleaned: SiteCmsContent = {
+    ...fallback,
+    ...nextCms,
+    heroImageUrl: sanitizedHero,
+    articles: nextCms.articles.map((art) => ({
+      ...art,
+      readTimeMin:
+        art.readTimeMin != null ? Math.max(1, Math.min(60, Math.round(art.readTimeMin))) : undefined,
+      imageUrl: art.imageUrl ? sanitizeProductImageUrl(art.imageUrl) : undefined,
+    })),
+    revenuePillars: nextCms.revenuePillars ?? fallback.revenuePillars,
+    updatedAt: new Date().toISOString(),
+  };
+  return appendAudit(
+    { ...db, cms: cleaned },
+    {
+      actorName,
+      actorRole: 'super_admin',
+      action: 'CMS_UPDATED',
+      entityType: 'cms',
+      entityId: 'public_site',
+      details: 'Mise à jour du contenu du site public (Hero, vision, Conseil & Actu, modèle économique, ambition).',
+    }
+  );
+}
+
+export function getEffectiveCustomerPreferences(db: HairyCutDatabase): CustomerPreferences {
+  return db.customerPreferences ?? createDefaultCustomerPreferences();
+}
+
+export function updateCustomerPreferences(
+  db: HairyCutDatabase,
+  patch: Partial<CustomerPreferences>
+): HairyCutDatabase {
+  const current = getEffectiveCustomerPreferences(db);
+  return {
+    ...db,
+    customerPreferences: {
+      ...current,
+      ...patch,
+    },
+  };
+}
+
+export function toggleFavoriteSalon(db: HairyCutDatabase, establishmentId: string): HairyCutDatabase {
+  const current = getEffectiveCustomerPreferences(db);
+  const exists = current.favoriteSalonIds.includes(establishmentId);
+  const favoriteSalonIds = exists
+    ? current.favoriteSalonIds.filter((id) => id !== establishmentId)
+    : [...current.favoriteSalonIds, establishmentId];
+  return updateCustomerPreferences(db, { favoriteSalonIds });
+}
+
+export function toggleFavoriteProduct(db: HairyCutDatabase, productId: string): HairyCutDatabase {
+  const current = getEffectiveCustomerPreferences(db);
+  const exists = current.favoriteProductIds.includes(productId);
+  const favoriteProductIds = exists
+    ? current.favoriteProductIds.filter((id) => id !== productId)
+    : [...current.favoriteProductIds, productId];
+  return updateCustomerPreferences(db, { favoriteProductIds });
+}
+
+
 
 

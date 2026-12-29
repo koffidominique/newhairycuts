@@ -244,3 +244,23 @@ export async function revokeBearerSession(authHeader: string | undefined): Promi
     [hashToken(rawToken)]
   );
 }
+
+function normalizeRoutePath(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '/';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+export function getPrivateAdminPath(): string {
+  const envPath = (process.env.SUPER_ADMIN_PATH || '').trim();
+  return normalizeRoutePath(envPath || '/webmaster-hc225');
+}
+
+export function verifyPrivateAdminRoute(candidatePath: string): boolean {
+  if (!candidatePath || typeof candidatePath !== 'string') return false;
+  const normalizedCandidate = normalizeRoutePath(candidatePath);
+  const expected = getPrivateAdminPath();
+  if (normalizedCandidate === '/' || expected === '/') return false;
+  return timingSafeStringEqual(normalizedCandidate, expected);
+}
+

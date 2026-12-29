@@ -1,18 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedDatabase } from '../src/data/seedData';
 import {
+  approveSalonPublication,
   assertEstablishmentAccess,
   closeCashSession,
+  computeMarketplacePrice,
   createAdditionalEstablishment,
   createBookingWithConflictCheck,
   createMarketplaceOrder,
   createStaffMember,
+  deleteProductItem,
   executeAtomicSale,
+  getEffectiveCms,
+  getEffectiveCustomerPreferences,
   refundTicket,
   reviewSubscriptionPayment,
+  sanitizeProductImageUrl,
   submitManualSubscriptionRequest,
+  toggleFavoriteProduct,
+  toggleFavoriteSalon,
+  updateCmsContent,
+  updateCustomerPreferences,
+  updateEstablishmentProfile,
+  updateProductItem,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
+  webmasterUpdateOrderStatus,
 } from '../src/services/hairycutStore';
 import { todayIsoDate } from '../src/utils/format';
 
@@ -462,5 +475,178 @@ describe('HairyCut — Suite QA, Métier & Sécurité Multi-Tenant (Phase 11)', 
     expect(closing.actualBalanceXof).toBe(actualCounted);
     expect(closing.varianceXof).toBe(-1_000);
     expect(afterClose.cashSessionOpenByEst.est_cocody).toBeNull();
+  });
+
+  it('applique une majoration de +40% au-dessus du prix salon sur la boutique en ligne', () => {
+    const db = createSeedDatabase();
+    expect(db.platformSettings.marketplaceCommissionRate).toBe(40);
+
+    const calc = computeMarketplacePrice(10_000, 40);
+    expect(calc.vendorPriceXof).toBe(10_000);
+    expect(calc.markupXof).toBe(4_000);
+    expect(calc.publicPriceXof).toBe(14_000);
+
+    const prd1 = db.products.find((p) => p.id === 'prd_1')!;
+    const base1 = Math.round(prd1.promoPriceXof ?? prd1.priceXof);
+    const { db: afterOrder, order } = createMarketplaceOrder(db, {
+      customerUserId: 'usr_cust_1',
+      customerName: 'Client 40',
+      customerPhone: '+225 07 10 20 30',
+      deliveryAddress: 'Cocody Riviera',
+      fulfillmentMode: 'seller_delivery',
+      paymentMethod: 'cash',
+      cartItems: [{ productId: 'prd_1', qty: 2 }],
+      idempotencyKey: 'idem_markup_40',
+    });
+
+    const line = order.subOrders[0].items[0];
+    expect(line.vendorUnitPriceXof).toBe(base1);
+    expect(line.unitPriceXof).toBe(Math.round(base1 * 1.4));
+    expect(order.subOrders[0].vendorNetXof).toBe(base1 * 2);
+    expect(order.platformCommissionXof).toBe((line.unitPriceXof - base1) * 2);
+
+    const deliveredDb = webmasterUpdateOrderStatus(afterOrder, order.id, 'delivered', 'Webmaster');
+    expect(deliveredDb.orders.find((o) => o.id === order.id)!.paymentStatus).toBe('confirmed');
+    expect(deliveredDb.orders.find((o) => o.id === order.id)!.subOrders[0].status).toBe('delivered');
+  });
+
+  it('assainit les URL d’images produit et met à jour le profil/chaises/catégories du salon', () => {
+    expect(sanitizeProductImageUrl('https://cdn.example.com/spray.jpg')).toBe('https://cdn.example.com/spray.jpg');
+    expect(sanitizeProductImageUrl('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeProductImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBeUndefined();
+    expect(sanitizeProductImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+
+    const db = createSeedDatabase();
+    const updated = updateEstablishmentProfile(
+      db,
+      'est_cocody',
+      {
+        audiences: ['homme', 'dame', 'enfant'],
+        serviceCategories: ['Coupes Homme', 'Tresses', 'Junior'],
+        seatCount: 4,
+        seatLabels: ['Chaise VIP', 'Chaise 2', 'Chaise 3', 'Chaise Enfant'],
+        markOnboardingComplete: true,
+      },
+      'Owner'
+    );
+    const est = updated.establishments.find((e) => e.id === 'est_cocody')!;
+    expect(est.audiences).toEqual(['homme', 'dame', 'enfant']);
+    expect(est.serviceCategories).toEqual(['Coupes Homme', 'Tresses', 'Junior']);
+    expect(est.seatCount).toBe(4);
+    expect(est.onboarding.published).toBe(true);
+    expect(updated.seats.filter((s) => s.establishmentId === 'est_cocody').map((s) => s.label)).toContain('Chaise VIP');
+  });
+
+  it('permet de modifier/supprimer un produit salon avec contrôle d’isolation et valide la publication d’un salon', () => {
+    const db = createSeedDatabase();
+    const updated = updateProductItem(
+      db,
+      'prd_1',
+      'est_cocody',
+      {
+        name: 'Beurre de Karité Bio Édition Pro',
+        priceXof: 7500,
+        stockQty: 18,
+        imageUrl: 'javascript:alert(1)',
+      },
+      'Propriétaire'
+    );
+    const prd1 = updated.products.find((p) => p.id === 'prd_1')!;
+    expect(prd1.name).toBe('Beurre de Karité Bio Édition Pro');
+    expect(prd1.priceXof).toBe(7500);
+    expect(prd1.stockQty).toBe(18);
+    expect(prd1.imageUrl).toBeUndefined();
+
+    expect(() =>
+      updateProductItem(updated, 'prd_1', 'est_marcory', { name: 'Intrus' }, 'Intrus')
+    ).toThrow(/introuvable/i);
+
+    const afterDelete = deleteProductItem(updated, 'prd_1', 'est_cocody', 'Propriétaire');
+    expect(afterDelete.products.find((p) => p.id === 'prd_1')).toBeUndefined();
+
+    const unpublished = approveSalonPublication(afterDelete, 'est_cocody', false, 'Webmaster');
+    expect(unpublished.establishments.find((e) => e.id === 'est_cocody')!.isPublished).toBe(false);
+    expect(unpublished.establishments.find((e) => e.id === 'est_cocody')!.onboarding.published).toBe(false);
+
+    const republished = approveSalonPublication(unpublished, 'est_cocody', true, 'Webmaster');
+    expect(republished.establishments.find((e) => e.id === 'est_cocody')!.isPublished).toBe(true);
+    expect(republished.establishments.find((e) => e.id === 'est_cocody')!.onboarding.published).toBe(true);
+  });
+
+  it('assainit les images du CMS et persiste les favoris/préférences client', () => {
+    let db = createSeedDatabase();
+    const defaultCms = getEffectiveCms(db);
+
+    db = updateCmsContent(
+      db,
+      {
+        ...defaultCms,
+        heroTitle: 'Écosystème Capillaire Moderne',
+        heroImageUrl: 'javascript:alert(99)',
+        articles: [
+          {
+            id: 'art_sec',
+            tag: 'Campagne',
+            title: 'Semaine du Soin',
+            summary: 'Offre spéciale sur la boutique.',
+            publishedAt: '2026-12-29',
+            imageUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+            published: true,
+          },
+        ],
+      },
+      'Webmaster'
+    );
+
+    const cms = getEffectiveCms(db);
+    expect(cms.heroTitle).toBe('Écosystème Capillaire Moderne');
+    expect(cms.heroImageUrl).toBe(defaultCms.heroImageUrl);
+    expect(cms.articles[0].imageUrl).toBeUndefined();
+
+    // est_cocody & prd_1 are pre-favorited in seed defaults; toggle est_marcory & prd_2
+    db = toggleFavoriteSalon(db, 'est_marcory');
+    db = toggleFavoriteProduct(db, 'prd_2');
+    db = updateCustomerPreferences(db, {
+      fullName: 'Aminata Diallo',
+      address: 'Cocody Deux Plateaux',
+    });
+
+    const prefs = getEffectiveCustomerPreferences(db);
+    expect(prefs.favoriteSalonIds).toContain('est_marcory');
+    expect(prefs.favoriteProductIds).toContain('prd_2');
+    expect(prefs.fullName).toBe('Aminata Diallo');
+    expect(prefs.address).toBe('Cocody Deux Plateaux');
+
+    db = toggleFavoriteSalon(db, 'est_marcory');
+    expect(getEffectiveCustomerPreferences(db).favoriteSalonIds).not.toContain('est_marcory');
+  });
+
+  it('complète les champs Conseil & Actu, modèle économique et ambition pour les anciens snapshots CMS', () => {
+    const db = createSeedDatabase();
+    const legacyCms = {
+      ...getEffectiveCms(db),
+      editorialTitle: undefined,
+      revenuePillars: [],
+      ambitionTitle: undefined,
+    };
+    const hydrated = getEffectiveCms({ ...db, cms: legacyCms });
+    expect(hydrated.editorialTitle).toBe('Conseil & Actu');
+    expect((hydrated.revenuePillars ?? []).length).toBeGreaterThanOrEqual(4);
+    expect(hydrated.ambitionTitle).toBeTruthy();
+
+    const clamped = updateCmsContent(
+      { ...db, cms: hydrated },
+      {
+        ...hydrated,
+        articles: [
+          {
+            ...hydrated.articles[0],
+            readTimeMin: 999,
+          },
+        ],
+      },
+      'Webmaster'
+    );
+    expect(getEffectiveCms(clamped).articles[0].readTimeMin).toBe(60);
   });
 });

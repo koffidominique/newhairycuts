@@ -20,11 +20,16 @@ import {
   resetAuthRateLimit,
   revokeBearerSession,
   verifyBearerSession,
+  verifyPrivateAdminRoute,
 } from './server/auth.ts';
 
 const authCredentialsSchema = z.object({
   email: z.string().email().max(200),
   password: z.string().min(8).max(200),
+});
+
+const verifyRouteSchema = z.object({
+  path: z.string().min(1).max(200),
 });
 
 const PORT = Number(process.env.PORT || 3000);
@@ -54,6 +59,8 @@ const statePayloadSchema = z.object({
   platformSettings: z.record(z.string(), z.unknown()),
   idempotencyKeys: z.array(z.string()),
   cashSessionOpenByEst: z.record(z.string(), z.unknown()),
+  cms: z.record(z.string(), z.unknown()).optional(),
+  customerPreferences: z.record(z.string(), z.unknown()).optional(),
 });
 
 function isSameOriginOrCustomHeader(req: express.Request): boolean {
@@ -87,6 +94,33 @@ async function startServer() {
         hasState: false,
       });
     }
+  });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    next();
+  });
+
+  app.post('/api/auth/verify-route', (req, res) => {
+    if (!isSameOriginOrCustomHeader(req)) {
+      res.status(403).json({ allowed: false });
+      return;
+    }
+    const clientKey = `route:${req.ip || 'unknown'}`;
+    if (!checkAuthRateLimit(clientKey)) {
+      res.status(429).json({ allowed: false });
+      return;
+    }
+    const parsed = verifyRouteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(200).json({ allowed: false });
+      return;
+    }
+    const allowed = verifyPrivateAdminRoute(parsed.data.path);
+    if (allowed) {
+      resetAuthRateLimit(clientKey);
+    }
+    res.status(200).json({ allowed });
   });
 
   app.get('/api/auth/status', async (req, res) => {
@@ -238,8 +272,33 @@ async function startServer() {
 
   if (!isProduction) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
+    });
+    // Vite 8 client still invokes transport.connect() with hmrPort=24678 even when
+    // hmr/ws are false in middlewareMode. Stub only the WS connect call so CSS/module
+    // helpers remain intact with zero failing WebSocket errors in the browser.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* HMR WebSocket disabled in server middlewareMode */'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.status(200).send(patched);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

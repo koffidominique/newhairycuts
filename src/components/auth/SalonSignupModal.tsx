@@ -60,7 +60,7 @@ export function SalonSignupModal({
       setOwnerEmail('');
       setAddress('');
       onClose();
-      onNotify(`Bienvenue ! Votre salon ${salonName} est prêt (Essai gratuit 14 jours).`, 'success');
+      onNotify(`Bienvenue ! Complétez les 3 étapes de configuration pour ${salonName}.`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’inscription.', 'error');
     }
