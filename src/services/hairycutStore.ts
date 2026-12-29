@@ -1,0 +1,1555 @@
+import { createSeedDatabase } from '../data/seedData';
+import type {
+  BookingRecord,
+  BookingStatus,
+  CustomerRecord,
+  Establishment,
+  EstablishmentRole,
+  ExpenseRecord,
+  HairyCutDatabase,
+  MarketplaceOrder,
+  OrderStatus,
+  PaymentEntry,
+  PaymentMethod,
+  ProductItem,
+  ProductModerationStatus,
+  SeatStatus,
+  ServiceItem,
+  StaffMember,
+  SubscriptionPlan,
+  SubscriptionPlanId,
+  TicketLineItem,
+  TicketRecord,
+  VendorSubOrder,
+} from '../types/domain';
+import { addMinutesToTime, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
+
+const STORAGE_KEY = 'hairycut_saas_db_v1';
+
+export function loadDatabase(): HairyCutDatabase {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const seed = createSeedDatabase();
+      saveDatabase(seed);
+      return seed;
+    }
+    const parsed = JSON.parse(raw) as HairyCutDatabase;
+    if (!parsed || !Array.isArray(parsed.establishments) || parsed.establishments.length === 0) {
+      const seed = createSeedDatabase();
+      saveDatabase(seed);
+      return seed;
+    }
+    return parsed;
+  } catch {
+    return createSeedDatabase();
+  }
+}
+
+export function saveDatabase(db: HairyCutDatabase): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch {
+    // Ignore storage quota errors in restricted frames
+  }
+}
+
+export function resetDatabase(): HairyCutDatabase {
+  const seed = createSeedDatabase();
+  saveDatabase(seed);
+  return seed;
+}
+
+/**
+ * Multi-tenant authorization guard mirroring server-side getAuthorizedEstablishment().
+ */
+export function assertEstablishmentAccess(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  allowedOrgId?: string
+): Establishment {
+  const est = db.establishments.find((e) => e.id === establishmentId);
+  if (!est) {
+    throw new Error('Établissement introuvable.');
+  }
+  if (allowedOrgId && est.organizationId !== allowedOrgId) {
+    throw new Error('Accès refusé : isolation multi-tenant violée.');
+  }
+  return est;
+}
+
+function appendAudit(
+  db: HairyCutDatabase,
+  entry: {
+    actorName: string;
+    actorRole: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    details: string;
+    establishmentId?: string;
+  }
+): HairyCutDatabase {
+  return {
+    ...db,
+    auditLogs: [
+      {
+        id: generateId('aud'),
+        createdAt: new Date().toISOString(),
+        ...entry,
+      },
+      ...db.auditLogs,
+    ].slice(0, 200),
+  };
+}
+
+export interface CreateSaleInput {
+  establishmentId: string;
+  customerId?: string;
+  customerName: string;
+  stylistId?: string;
+  seatId?: string;
+  items: { kind: 'service' | 'product'; refId: string; qty: number }[];
+  discountXof: number;
+  payments: { method: Exclude<PaymentMethod, 'combined'>; amountXof: number; reference?: string }[];
+  operatorName: string;
+  operatorRole: string;
+  idempotencyKey: string;
+  existingTicketId?: string;
+}
+
+/**
+ * Atomic sale transaction:
+ * 1. Idempotency guard
+ * 2. Server-side catalog pricing (integer XOF)
+ * 3. Stock availability check
+ * 4. Discount clamp
+ * 5. Payment reconciliation
+ * 6. Stock deduction + inventory movement ledger
+ * 7. Immutable commission snapshot
+ * 8. Loyalty points update
+ * 9. Seat release + audit log
+ */
+export function executeAtomicSale(
+  db: HairyCutDatabase,
+  input: CreateSaleInput
+): { db: HairyCutDatabase; ticket: TicketRecord } {
+  if (db.idempotencyKeys.includes(input.idempotencyKey)) {
+    const existing = db.tickets.find((t) => t.idempotencyKey === input.idempotencyKey);
+    if (existing) {
+      return { db, ticket: existing };
+    }
+    throw new Error('Opération déjà traitée (clé d’idempotence utilisée).');
+  }
+
+  const est = assertEstablishmentAccess(db, input.establishmentId);
+  if (input.items.length === 0) {
+    throw new Error('Ajoutez au moins une prestation ou un produit au ticket.');
+  }
+
+  const resolvedItems: TicketLineItem[] = [];
+  const nextProducts = [...db.products];
+  const newMovements = [...db.inventoryMovements];
+
+  for (const raw of input.items) {
+    const qty = Math.max(1, Math.round(raw.qty));
+    if (raw.kind === 'service') {
+      const srv = db.services.find((s) => s.id === raw.refId && s.establishmentId === est.id);
+      if (!srv) throw new Error('Prestation introuvable pour cet établissement.');
+      resolvedItems.push({
+        id: generateId('li'),
+        kind: 'service',
+        refId: srv.id,
+        name: srv.name,
+        unitPriceXof: Math.round(srv.priceXof),
+        qty,
+      });
+    } else {
+      const idx = nextProducts.findIndex((p) => p.id === raw.refId && p.establishmentId === est.id);
+      if (idx === -1) throw new Error('Produit introuvable pour cet établissement.');
+      const prod = nextProducts[idx];
+      if (prod.stockQty < qty) {
+        throw new Error(`Stock insuffisant pour ${prod.name} (disponible : ${prod.stockQty}).`);
+      }
+      const price = Math.round(prod.promoPriceXof ?? prod.priceXof);
+      nextProducts[idx] = {
+        ...prod,
+        stockQty: prod.stockQty - qty,
+        updatedAt: new Date().toISOString(),
+      };
+      resolvedItems.push({
+        id: generateId('li'),
+        kind: 'product',
+        refId: prod.id,
+        name: prod.name,
+        unitPriceXof: price,
+        qty,
+      });
+      newMovements.unshift({
+        id: generateId('mov'),
+        establishmentId: est.id,
+        productId: prod.id,
+        productName: prod.name,
+        type: 'sale',
+        deltaQty: -qty,
+        resultingQty: prod.stockQty - qty,
+        reason: 'Vente caisse POS',
+        operatorName: input.operatorName,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  const subtotalXof = resolvedItems.reduce((sum, i) => sum + i.unitPriceXof * i.qty, 0);
+  const safeDiscount = Math.max(0, Math.min(subtotalXof, Math.round(input.discountXof)));
+  const totalXof = subtotalXof - safeDiscount;
+
+  const paymentEntries: PaymentEntry[] = input.payments
+    .filter((p) => p.amountXof > 0)
+    .map((p) => ({
+      id: generateId('pay'),
+      method: p.method,
+      amountXof: Math.round(p.amountXof),
+      reference: p.reference?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    }));
+  const paidXof = paymentEntries.reduce((sum, p) => sum + p.amountXof, 0);
+
+  if (paidXof < totalXof) {
+    throw new Error(`Montant insuffisant : reste ${totalXof - paidXof} FCFA à encaisser.`);
+  }
+
+  const stylist = db.staff.find((s) => s.id === input.stylistId && s.establishmentId === est.id);
+  const nowIso = new Date().toISOString();
+  const ticketRef = generateRef('HC');
+
+  const ticket: TicketRecord = {
+    id: input.existingTicketId ?? generateId('tkt'),
+    reference: ticketRef,
+    establishmentId: est.id,
+    customerId: input.customerId,
+    customerName: input.customerName.trim() || 'Client de passage',
+    stylistId: stylist?.id,
+    stylistName: stylist?.fullName,
+    seatId: input.seatId,
+    items: resolvedItems,
+    subtotalXof,
+    discountXof: safeDiscount,
+    totalXof,
+    paidXof,
+    payments: paymentEntries,
+    status: 'paid',
+    idempotencyKey: input.idempotencyKey,
+    createdAt: nowIso,
+    paidAt: nowIso,
+  };
+
+  // Snapshot commissions (never recalculated retroactively)
+  const newCommissions = [...db.commissions];
+  if (stylist) {
+    const serviceTotal = resolvedItems
+      .filter((i) => i.kind === 'service')
+      .reduce((s, i) => s + i.unitPriceXof * i.qty, 0);
+    const productTotal = resolvedItems
+      .filter((i) => i.kind === 'product')
+      .reduce((s, i) => s + i.unitPriceXof * i.qty, 0);
+
+    const effectiveServiceBase =
+      serviceTotal > 0 ? Math.max(0, serviceTotal - Math.min(serviceTotal, safeDiscount)) : 0;
+
+    if (effectiveServiceBase > 0 && stylist.serviceCommissionRate > 0) {
+      newCommissions.unshift({
+        id: generateId('com'),
+        establishmentId: est.id,
+        ticketId: ticket.id,
+        ticketReference: ticket.reference,
+        stylistId: stylist.id,
+        stylistName: stylist.fullName,
+        kind: 'service',
+        baseAmountXof: effectiveServiceBase,
+        ratePercent: stylist.serviceCommissionRate,
+        commissionXof: Math.round((effectiveServiceBase * stylist.serviceCommissionRate) / 100),
+        createdAt: nowIso,
+      });
+    }
+    if (productTotal > 0 && stylist.productCommissionRate > 0) {
+      newCommissions.unshift({
+        id: generateId('com'),
+        establishmentId: est.id,
+        ticketId: ticket.id,
+        ticketReference: ticket.reference,
+        stylistId: stylist.id,
+        stylistName: stylist.fullName,
+        kind: 'product',
+        baseAmountXof: productTotal,
+        ratePercent: stylist.productCommissionRate,
+        commissionXof: Math.round((productTotal * stylist.productCommissionRate) / 100),
+        createdAt: nowIso,
+      });
+    }
+  }
+
+  // Update customer loyalty
+  const nextCustomers = db.customers.map((c) => {
+    if (c.id === input.customerId && c.establishmentId === est.id) {
+      return {
+        ...c,
+        totalVisits: c.totalVisits + 1,
+        totalSpentXof: c.totalSpentXof + totalXof,
+        loyaltyPoints: c.loyaltyPoints + Math.floor(totalXof / 500),
+        lastVisitAt: nowIso,
+      };
+    }
+    return c;
+  });
+
+  // Release linked chair
+  const nextSeats = db.seats.map((seat) => {
+    if (seat.id === input.seatId && seat.establishmentId === est.id) {
+      return { ...seat, status: 'cleaning' as SeatStatus, activeTicketId: undefined };
+    }
+    return seat;
+  });
+
+  // Low stock notifications
+  const nextNotifications = [...db.notifications];
+  for (const item of resolvedItems) {
+    if (item.kind === 'product') {
+      const updatedProd = nextProducts.find((p) => p.id === item.refId);
+      if (updatedProd && updatedProd.stockQty <= updatedProd.lowStockThreshold) {
+        nextNotifications.unshift({
+          id: generateId('ntf'),
+          title: 'Alerte stock faible',
+          message: `${updatedProd.name} : ${updatedProd.stockQty} restant(s) (seuil : ${updatedProd.lowStockThreshold}).`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'salon',
+          establishmentId: est.id,
+          createdAt: nowIso,
+        });
+      }
+    }
+  }
+
+  const nextTickets = input.existingTicketId
+    ? [ticket, ...db.tickets.filter((t) => t.id !== input.existingTicketId)]
+    : [ticket, ...db.tickets];
+
+  const updatedDb = appendAudit(
+    {
+      ...db,
+      products: nextProducts,
+      inventoryMovements: newMovements,
+      commissions: newCommissions,
+      customers: nextCustomers,
+      seats: nextSeats,
+      tickets: nextTickets,
+      notifications: nextNotifications,
+      idempotencyKeys: [...db.idempotencyKeys, input.idempotencyKey],
+    },
+    {
+      actorName: input.operatorName,
+      actorRole: input.operatorRole,
+      action: 'SALE_VALIDATED',
+      entityType: 'ticket',
+      entityId: ticket.reference,
+      details: `Ticket ${ticket.reference} payé : ${totalXof} FCFA (${paymentEntries.map((p) => p.method).join(' + ')}).`,
+      establishmentId: est.id,
+    }
+  );
+
+  return { db: updatedDb, ticket };
+}
+
+export function refundTicket(
+  db: HairyCutDatabase,
+  ticketId: string,
+  reason: string,
+  actorName: string,
+  actorRole: string
+): HairyCutDatabase {
+  const target = db.tickets.find((t) => t.id === ticketId);
+  if (!target) throw new Error('Ticket introuvable.');
+  if (target.status !== 'paid') throw new Error('Seul un ticket payé peut être remboursé.');
+
+  const nowIso = new Date().toISOString();
+  const nextProducts = [...db.products];
+  const nextMovements = [...db.inventoryMovements];
+
+  for (const item of target.items) {
+    if (item.kind === 'product') {
+      const idx = nextProducts.findIndex((p) => p.id === item.refId);
+      if (idx !== -1) {
+        const prod = nextProducts[idx];
+        nextProducts[idx] = { ...prod, stockQty: prod.stockQty + item.qty, updatedAt: nowIso };
+        nextMovements.unshift({
+          id: generateId('mov'),
+          establishmentId: target.establishmentId,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'return',
+          deltaQty: item.qty,
+          resultingQty: prod.stockQty + item.qty,
+          reason: `Remboursement ticket ${target.reference} : ${reason}`,
+          referenceId: target.id,
+          operatorName: actorName,
+          createdAt: nowIso,
+        });
+      }
+    }
+  }
+
+  return appendAudit(
+    {
+      ...db,
+      products: nextProducts,
+      inventoryMovements: nextMovements,
+      tickets: db.tickets.map((t) =>
+        t.id === ticketId ? { ...t, status: 'refunded', refundReason: reason.trim() || 'Correction autorisée' } : t
+      ),
+    },
+    {
+      actorName,
+      actorRole,
+      action: 'TICKET_REFUNDED',
+      entityType: 'ticket',
+      entityId: target.reference,
+      details: `Remboursement ${target.totalXof} FCFA — Motif : ${reason}`,
+      establishmentId: target.establishmentId,
+    }
+  );
+}
+
+export function createBookingWithConflictCheck(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    customerName: string;
+    customerPhone: string;
+    customerId?: string;
+    serviceId: string;
+    stylistId: string;
+    date: string;
+    startTime: string;
+    notes?: string;
+    actorName: string;
+  }
+): { db: HairyCutDatabase; booking: BookingRecord } {
+  const est = assertEstablishmentAccess(db, input.establishmentId);
+  const service = db.services.find((s) => s.id === input.serviceId && s.establishmentId === est.id);
+  if (!service) throw new Error('Prestation introuvable.');
+  const stylist = db.staff.find((s) => s.id === input.stylistId && s.establishmentId === est.id);
+  if (!stylist) throw new Error('Coiffeur introuvable.');
+
+  const endTime = addMinutesToTime(input.startTime, service.durationMin);
+
+  const conflict = db.bookings.find(
+    (b) =>
+      b.establishmentId === est.id &&
+      b.stylistId === stylist.id &&
+      b.date === input.date &&
+      b.status !== 'cancelled' &&
+      b.status !== 'no_show' &&
+      timesOverlap(input.startTime, endTime, b.startTime, b.endTime)
+  );
+  if (conflict) {
+    throw new Error(
+      `Conflit d’horaire : ${stylist.fullName} est déjà réservé de ${conflict.startTime} à ${conflict.endTime}.`
+    );
+  }
+
+  const booking: BookingRecord = {
+    id: generateId('bkg'),
+    reference: generateRef('RDV'),
+    establishmentId: est.id,
+    customerId: input.customerId,
+    customerName: input.customerName.trim(),
+    customerPhone: input.customerPhone.trim(),
+    serviceId: service.id,
+    serviceName: service.name,
+    stylistId: stylist.id,
+    stylistName: stylist.fullName,
+    date: input.date,
+    startTime: input.startTime,
+    endTime,
+    durationMin: service.durationMin,
+    amountXof: Math.round(service.priceXof),
+    depositXof: 0,
+    status: 'confirmed',
+    notes: input.notes?.trim() || undefined,
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextNotifications = [
+    {
+      id: generateId('ntf'),
+      title: 'Nouvelle réservation',
+      message: `${booking.customerName} — ${booking.serviceName} le ${booking.date} à ${booking.startTime}.`,
+      channel: 'in_app' as const,
+      status: 'unread' as const,
+      target: 'salon' as const,
+      establishmentId: est.id,
+      createdAt: new Date().toISOString(),
+    },
+    ...db.notifications,
+  ];
+
+  const updatedDb = appendAudit(
+    {
+      ...db,
+      bookings: [booking, ...db.bookings],
+      notifications: nextNotifications,
+    },
+    {
+      actorName: input.actorName,
+      actorRole: 'booking',
+      action: 'BOOKING_CREATED',
+      entityType: 'booking',
+      entityId: booking.reference,
+      details: `${booking.customerName} avec ${stylist.fullName} (${booking.date} ${booking.startTime}-${booking.endTime}).`,
+      establishmentId: est.id,
+    }
+  );
+
+  return { db: updatedDb, booking };
+}
+
+export function updateBookingStatus(
+  db: HairyCutDatabase,
+  bookingId: string,
+  status: BookingStatus,
+  actorName: string
+): HairyCutDatabase {
+  const b = db.bookings.find((item) => item.id === bookingId);
+  if (!b) throw new Error('Réservation introuvable.');
+  return appendAudit(
+    {
+      ...db,
+      bookings: db.bookings.map((item) => (item.id === bookingId ? { ...item, status } : item)),
+    },
+    {
+      actorName,
+      actorRole: 'staff',
+      action: 'BOOKING_STATUS_UPDATED',
+      entityType: 'booking',
+      entityId: b.reference,
+      details: `Statut changé : ${b.status} → ${status}.`,
+      establishmentId: b.establishmentId,
+    }
+  );
+}
+
+/**
+ * Multi-vendor marketplace checkout: splits cart into parent order + 1 sub-order per vendor salon.
+ */
+export function createMarketplaceOrder(
+  db: HairyCutDatabase,
+  input: {
+    customerUserId: string;
+    customerName: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    fulfillmentMode: 'pickup' | 'seller_delivery';
+    paymentMethod: Exclude<PaymentMethod, 'combined'>;
+    cartItems: { productId: string; qty: number }[];
+    idempotencyKey: string;
+  }
+): { db: HairyCutDatabase; order: MarketplaceOrder } {
+  if (db.idempotencyKeys.includes(input.idempotencyKey)) {
+    const existing = db.orders.find((o) => o.idempotencyKey === input.idempotencyKey);
+    if (existing) return { db, order: existing };
+  }
+  if (input.cartItems.length === 0) throw new Error('Votre panier est vide.');
+
+  const nextProducts = [...db.products];
+  const nextMovements = [...db.inventoryMovements];
+  const commRate = db.platformSettings.marketplaceCommissionRate;
+  const orderId = generateId('ord');
+  const orderRef = generateRef('CMD');
+  const nowIso = new Date().toISOString();
+
+  const byVendor = new Map<string, MarketplaceOrder['subOrders'][number]['items']>();
+
+  for (const raw of input.cartItems) {
+    const idx = nextProducts.findIndex((p) => p.id === raw.productId);
+    if (idx === -1) throw new Error('Un produit du panier est introuvable.');
+    const prod = nextProducts[idx];
+    const qty = Math.max(1, Math.round(raw.qty));
+    if (prod.stockQty < qty) {
+      throw new Error(`Stock insuffisant pour ${prod.name} (disponible : ${prod.stockQty}).`);
+    }
+    const est = db.establishments.find((e) => e.id === prod.establishmentId);
+    if (!est) throw new Error('Salon vendeur introuvable.');
+
+    const unitPriceXof = Math.round(prod.promoPriceXof ?? prod.priceXof);
+    const lineTotalXof = unitPriceXof * qty;
+    const platformCommissionXof = Math.round((lineTotalXof * commRate) / 100);
+
+    nextProducts[idx] = { ...prod, stockQty: prod.stockQty - qty, updatedAt: nowIso };
+    nextMovements.unshift({
+      id: generateId('mov'),
+      establishmentId: est.id,
+      productId: prod.id,
+      productName: prod.name,
+      type: 'sale',
+      deltaQty: -qty,
+      resultingQty: prod.stockQty - qty,
+      reason: `Commande marketplace ${orderRef}`,
+      referenceId: orderId,
+      operatorName: input.customerName,
+      createdAt: nowIso,
+    });
+
+    const list = byVendor.get(est.id) ?? [];
+    list.push({
+      productId: prod.id,
+      productName: prod.name,
+      establishmentId: est.id,
+      establishmentName: est.name,
+      unitPriceXof,
+      qty,
+      lineTotalXof,
+      commissionRatePercent: commRate,
+      platformCommissionXof,
+    });
+    byVendor.set(est.id, list);
+  }
+
+  const subOrders: VendorSubOrder[] = [];
+  let letterCode = 65;
+  for (const [estId, items] of byVendor.entries()) {
+    const est = db.establishments.find((e) => e.id === estId)!;
+    const subTotal = items.reduce((s, i) => s + i.lineTotalXof, 0);
+    const subComm = items.reduce((s, i) => s + i.platformCommissionXof, 0);
+    subOrders.push({
+      id: generateId('sub'),
+      parentOrderId: orderId,
+      reference: `${orderRef}-${String.fromCharCode(letterCode++)}`,
+      establishmentId: est.id,
+      establishmentName: est.name,
+      items,
+      subtotalXof: subTotal,
+      platformCommissionXof: subComm,
+      vendorNetXof: subTotal - subComm,
+      status: 'pending',
+      fulfillmentMode: input.fulfillmentMode,
+      updatedAt: nowIso,
+    });
+  }
+
+  const subtotalXof = subOrders.reduce((s, o) => s + o.subtotalXof, 0);
+  const platformCommissionXof = subOrders.reduce((s, o) => s + o.platformCommissionXof, 0);
+  const deliveryFeeXof = input.fulfillmentMode === 'seller_delivery' ? db.platformSettings.deliveryFeeXof : 0;
+
+  const order: MarketplaceOrder = {
+    id: orderId,
+    reference: orderRef,
+    customerUserId: input.customerUserId,
+    customerName: input.customerName.trim(),
+    customerPhone: input.customerPhone.trim(),
+    deliveryAddress:
+      input.fulfillmentMode === 'pickup' ? 'Retrait en salon' : input.deliveryAddress.trim(),
+    fulfillmentMode: input.fulfillmentMode,
+    paymentMethod: input.paymentMethod,
+    paymentStatus: input.paymentMethod === 'cash' ? 'pending_verification' : 'pending_verification',
+    subtotalXof,
+    deliveryFeeXof,
+    totalXof: subtotalXof + deliveryFeeXof,
+    platformCommissionXof,
+    subOrders,
+    idempotencyKey: input.idempotencyKey,
+    createdAt: nowIso,
+  };
+
+  const notifications = [
+    ...subOrders.map((so) => ({
+      id: generateId('ntf'),
+      title: 'Nouvelle commande vendeur',
+      message: `${so.reference} (${so.subtotalXof} FCFA) reçue de ${order.customerName}.`,
+      channel: 'in_app' as const,
+      status: 'unread' as const,
+      target: 'salon' as const,
+      establishmentId: so.establishmentId,
+      createdAt: nowIso,
+    })),
+    ...db.notifications,
+  ];
+
+  const updatedDb = appendAudit(
+    {
+      ...db,
+      products: nextProducts,
+      inventoryMovements: nextMovements,
+      orders: [order, ...db.orders],
+      notifications,
+      idempotencyKeys: [...db.idempotencyKeys, input.idempotencyKey],
+    },
+    {
+      actorName: input.customerName,
+      actorRole: 'customer',
+      action: 'MARKETPLACE_ORDER_CREATED',
+      entityType: 'order',
+      entityId: order.reference,
+      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme : ${platformCommissionXof} FCFA).`,
+    }
+  );
+
+  return { db: updatedDb, order };
+}
+
+export function updateVendorSubOrderStatus(
+  db: HairyCutDatabase,
+  orderId: string,
+  subOrderId: string,
+  establishmentId: string,
+  status: OrderStatus,
+  actorName: string
+): HairyCutDatabase {
+  const order = db.orders.find((o) => o.id === orderId);
+  if (!order) throw new Error('Commande introuvable.');
+  const sub = order.subOrders.find((s) => s.id === subOrderId);
+  if (!sub) throw new Error('Sous-commande introuvable.');
+  if (sub.establishmentId !== establishmentId) {
+    throw new Error('Action interdite : vous ne pouvez modifier que vos propres sous-commandes.');
+  }
+  return appendAudit(
+    {
+      ...db,
+      orders: db.orders.map((o) =>
+        o.id !== orderId
+          ? o
+          : {
+              ...o,
+              subOrders: o.subOrders.map((s) =>
+                s.id === subOrderId ? { ...s, status, updatedAt: new Date().toISOString() } : s
+              ),
+            }
+      ),
+    },
+    {
+      actorName,
+      actorRole: 'vendor',
+      action: 'SUBORDER_STATUS_UPDATED',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      details: `Statut sous-commande : ${sub.status} → ${status}.`,
+      establishmentId,
+    }
+  );
+}
+
+export function adjustInventory(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    productId: string;
+    type: 'in' | 'out' | 'adjustment' | 'loss';
+    qty: number;
+    reason: string;
+    operatorName: string;
+  }
+): HairyCutDatabase {
+  const est = assertEstablishmentAccess(db, input.establishmentId);
+  const prod = db.products.find((p) => p.id === input.productId && p.establishmentId === est.id);
+  if (!prod) throw new Error('Produit introuvable.');
+  const absQty = Math.max(1, Math.round(Math.abs(input.qty)));
+  const deltaQty = input.type === 'in' || input.type === 'adjustment' ? absQty : -absQty;
+  const resultingQty = prod.stockQty + deltaQty;
+  if (resultingQty < 0) {
+    throw new Error(`Stock négatif interdit (stock actuel : ${prod.stockQty}).`);
+  }
+
+  return appendAudit(
+    {
+      ...db,
+      products: db.products.map((p) =>
+        p.id === prod.id ? { ...p, stockQty: resultingQty, updatedAt: new Date().toISOString() } : p
+      ),
+      inventoryMovements: [
+        {
+          id: generateId('mov'),
+          establishmentId: est.id,
+          productId: prod.id,
+          productName: prod.name,
+          type: input.type,
+          deltaQty,
+          resultingQty,
+          reason: input.reason.trim() || 'Ajustement manuel',
+          operatorName: input.operatorName,
+          createdAt: new Date().toISOString(),
+        },
+        ...db.inventoryMovements,
+      ],
+    },
+    {
+      actorName: input.operatorName,
+      actorRole: 'inventory_manager',
+      action: 'INVENTORY_ADJUSTED',
+      entityType: 'product',
+      entityId: prod.id,
+      details: `${prod.name} : ${deltaQty > 0 ? '+' : ''}${deltaQty} → ${resultingQty} (${input.reason}).`,
+      establishmentId: est.id,
+    }
+  );
+}
+
+export function closeCashSession(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    actualBalanceXof: number;
+    notes: string;
+    operatorName: string;
+  }
+): HairyCutDatabase {
+  const est = assertEstablishmentAccess(db, input.establishmentId);
+  const openSession = db.cashSessionOpenByEst[est.id];
+  const openingFloatXof = openSession?.openingFloatXof ?? 0;
+  const today = todayIsoDate();
+
+  const cashInXof = db.tickets
+    .filter((t) => t.establishmentId === est.id && t.status === 'paid' && t.paidAt?.slice(0, 10) === today)
+    .reduce(
+      (sum, t) => sum + t.payments.filter((p) => p.method === 'cash').reduce((ps, p) => ps + p.amountXof, 0),
+      0
+    );
+
+  const cashRefundsXof = db.tickets
+    .filter((t) => t.establishmentId === est.id && t.status === 'refunded' && t.paidAt?.slice(0, 10) === today)
+    .reduce(
+      (sum, t) => sum + t.payments.filter((p) => p.method === 'cash').reduce((ps, p) => ps + p.amountXof, 0),
+      0
+    );
+
+  const cashExpensesXof = db.expenses
+    .filter((e) => e.establishmentId === est.id && e.paymentMethod === 'cash' && e.date === today)
+    .reduce((sum, e) => sum + e.amountXof, 0);
+
+  const theoreticalBalanceXof = openingFloatXof + cashInXof - cashExpensesXof - cashRefundsXof;
+  const actualBalanceXof = Math.round(input.actualBalanceXof);
+  const varianceXof = actualBalanceXof - theoreticalBalanceXof;
+
+  return appendAudit(
+    {
+      ...db,
+      cashClosings: [
+        {
+          id: generateId('cls'),
+          establishmentId: est.id,
+          openingFloatXof,
+          cashInXof,
+          cashExpensesXof,
+          cashRefundsXof,
+          theoreticalBalanceXof,
+          actualBalanceXof,
+          varianceXof,
+          operatorName: input.operatorName,
+          notes: input.notes.trim(),
+          closedAt: new Date().toISOString(),
+        },
+        ...db.cashClosings,
+      ],
+      cashSessionOpenByEst: {
+        ...db.cashSessionOpenByEst,
+        [est.id]: null,
+      },
+    },
+    {
+      actorName: input.operatorName,
+      actorRole: 'cashier',
+      action: 'CASH_CLOSED',
+      entityType: 'cash_closing',
+      entityId: est.id,
+      details: `Théorique ${theoreticalBalanceXof} FCFA, Réel ${actualBalanceXof} FCFA, Écart ${varianceXof} FCFA.`,
+      establishmentId: est.id,
+    }
+  );
+}
+
+export function verifyOperatorPin(
+  db: HairyCutDatabase,
+  staffId: string,
+  pin: string
+): { db: HairyCutDatabase; ok: boolean; message: string; staff?: StaffMember } {
+  const member = db.staff.find((s) => s.id === staffId);
+  if (!member) return { db, ok: false, message: 'Opérateur introuvable.' };
+  if (member.pinLocked) {
+    return { db, ok: false, message: 'PIN bloqué après 3 tentatives. Contactez le propriétaire.' };
+  }
+  const match = member.pinHash === hashPinLocal(pin);
+  if (match) {
+    return {
+      db: {
+        ...db,
+        staff: db.staff.map((s) => (s.id === staffId ? { ...s, failedPinAttempts: 0 } : s)),
+      },
+      ok: true,
+      message: `Session ouverte : ${member.fullName}`,
+      staff: member,
+    };
+  }
+  const nextAttempts = member.failedPinAttempts + 1;
+  const locked = nextAttempts >= 3;
+  return {
+    db: appendAudit(
+      {
+        ...db,
+        staff: db.staff.map((s) =>
+          s.id === staffId ? { ...s, failedPinAttempts: nextAttempts, pinLocked: locked } : s
+        ),
+      },
+      {
+        actorName: member.fullName,
+        actorRole: member.role,
+        action: locked ? 'PIN_LOCKED' : 'PIN_FAILED',
+        entityType: 'staff',
+        entityId: member.id,
+        details: locked ? 'Compte opérateur verrouillé après 3 échecs PIN.' : `Tentative PIN échouée (${nextAttempts}/3).`,
+        establishmentId: member.establishmentId,
+      }
+    ),
+    ok: false,
+    message: locked ? 'PIN bloqué après 3 tentatives.' : `PIN incorrect (${nextAttempts}/3).`,
+  };
+}
+
+export function createServiceItem(db: HairyCutDatabase, item: Omit<ServiceItem, 'id'>): HairyCutDatabase {
+  return appendAudit(
+    {
+      ...db,
+      services: [{ id: generateId('srv'), ...item, priceXof: Math.round(item.priceXof) }, ...db.services],
+    },
+    {
+      actorName: 'Gestionnaire',
+      actorRole: 'owner',
+      action: 'SERVICE_CREATED',
+      entityType: 'service',
+      entityId: item.name,
+      details: `${item.name} — ${item.priceXof} FCFA (${item.durationMin} min).`,
+      establishmentId: item.establishmentId,
+    }
+  );
+}
+
+export function createStaffMember(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    fullName: string;
+    role: EstablishmentRole;
+    specialty: string;
+    phone: string;
+    pin: string;
+    serviceCommissionRate: number;
+    productCommissionRate: number;
+  }
+): HairyCutDatabase {
+  const est = assertEstablishmentAccess(db, input.establishmentId);
+  const org = db.organizations.find((o) => o.id === est.organizationId);
+  const plan = db.plans.find((p) => p.id === org?.subscriptionPlanId);
+  const currentStaffCount = db.staff.filter((s) => s.establishmentId === est.id).length;
+  if (plan && currentStaffCount >= plan.maxStaff) {
+    throw new Error(`Limite du plan ${plan.name} atteinte (${plan.maxStaff} membres max).`);
+  }
+
+  return appendAudit(
+    {
+      ...db,
+      staff: [
+        ...db.staff,
+        {
+          id: generateId('stf'),
+          establishmentId: est.id,
+          fullName: input.fullName.trim(),
+          role: input.role,
+          specialty: input.specialty.trim(),
+          phone: input.phone.trim(),
+          pinHash: hashPinLocal(input.pin || '1234'),
+          failedPinAttempts: 0,
+          pinLocked: false,
+          serviceCommissionRate: Math.round(input.serviceCommissionRate),
+          productCommissionRate: Math.round(input.productCommissionRate),
+          active: true,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    },
+    {
+      actorName: 'Propriétaire',
+      actorRole: 'owner',
+      action: 'STAFF_CREATED',
+      entityType: 'staff',
+      entityId: input.fullName,
+      details: `Ajout membre ${input.fullName} (${input.role}).`,
+      establishmentId: est.id,
+    }
+  );
+}
+
+export function createCustomerRecord(
+  db: HairyCutDatabase,
+  input: Omit<CustomerRecord, 'id' | 'loyaltyPoints' | 'totalVisits' | 'totalSpentXof' | 'createdAt'>
+): HairyCutDatabase {
+  return {
+    ...db,
+    customers: [
+      {
+        id: generateId('cus'),
+        ...input,
+        loyaltyPoints: 0,
+        totalVisits: 0,
+        totalSpentXof: 0,
+        createdAt: new Date().toISOString(),
+      },
+      ...db.customers,
+    ],
+  };
+}
+
+export function createExpenseRecord(
+  db: HairyCutDatabase,
+  input: Omit<ExpenseRecord, 'id' | 'createdAt'>
+): HairyCutDatabase {
+  return appendAudit(
+    {
+      ...db,
+      expenses: [
+        { id: generateId('exp'), ...input, amountXof: Math.round(input.amountXof), createdAt: new Date().toISOString() },
+        ...db.expenses,
+      ],
+    },
+    {
+      actorName: input.operatorName,
+      actorRole: 'manager',
+      action: 'EXPENSE_CREATED',
+      entityType: 'expense',
+      entityId: input.label,
+      details: `${input.label} : ${input.amountXof} FCFA (${input.category}).`,
+      establishmentId: input.establishmentId,
+    }
+  );
+}
+
+export function createProductItem(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    name: string;
+    description: string;
+    category: string;
+    priceXof: number;
+    stockQty: number;
+    lowStockThreshold: number;
+    publishedToMarketplace: boolean;
+  }
+): HairyCutDatabase {
+  const now = new Date().toISOString();
+  const slug = input.name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  const prod: ProductItem = {
+    id: generateId('prd'),
+    establishmentId: input.establishmentId,
+    name: input.name.trim(),
+    slug,
+    description: input.description.trim(),
+    category: input.category,
+    priceXof: Math.round(input.priceXof),
+    stockQty: Math.max(0, Math.round(input.stockQty)),
+    lowStockThreshold: Math.max(1, Math.round(input.lowStockThreshold)),
+    publishedToMarketplace: input.publishedToMarketplace,
+    moderationStatus: input.publishedToMarketplace ? 'pending' : 'approved',
+    rating: 5,
+    reviewCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  return appendAudit(
+    { ...db, products: [prod, ...db.products] },
+    {
+      actorName: 'Vendeur',
+      actorRole: 'owner',
+      action: 'PRODUCT_CREATED',
+      entityType: 'product',
+      entityId: prod.id,
+      details: `${prod.name} (${prod.priceXof} FCFA, stock ${prod.stockQty}).`,
+      establishmentId: input.establishmentId,
+    }
+  );
+}
+
+export function submitManualSubscriptionRequest(
+  db: HairyCutDatabase,
+  input: {
+    organizationId: string;
+    requestedPlanId: SubscriptionPlanId;
+    provider: 'wave' | 'orange_money' | 'mtn_momo' | 'virement';
+    paymentReference: string;
+  }
+): HairyCutDatabase {
+  const org = db.organizations.find((o) => o.id === input.organizationId);
+  const plan = db.plans.find((p) => p.id === input.requestedPlanId);
+  if (!org || !plan) throw new Error('Organisation ou plan introuvable.');
+  if (!input.paymentReference.trim()) throw new Error('Veuillez saisir la référence de paiement.');
+
+  return appendAudit(
+    {
+      ...db,
+      paymentRequests: [
+        {
+          id: generateId('req'),
+          organizationId: org.id,
+          organizationName: org.name,
+          requestedPlanId: plan.id,
+          amountXof: plan.monthlyPriceXof,
+          provider: input.provider,
+          paymentReference: input.paymentReference.trim(),
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        },
+        ...db.paymentRequests,
+      ],
+      notifications: [
+        {
+          id: generateId('ntf'),
+          title: 'Demande de validation abonnement',
+          message: `${org.name} — Plan ${plan.name} (${input.paymentReference}).`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'superadmin',
+          createdAt: new Date().toISOString(),
+        },
+        ...db.notifications,
+      ],
+    },
+    {
+      actorName: org.name,
+      actorRole: 'owner',
+      action: 'SUBSCRIPTION_REQUESTED',
+      entityType: 'payment_request',
+      entityId: input.paymentReference,
+      details: `Demande passage au plan ${plan.name} via ${input.provider}.`,
+    }
+  );
+}
+
+export function reviewSubscriptionPayment(
+  db: HairyCutDatabase,
+  requestId: string,
+  decision: 'approved' | 'rejected',
+  rejectionReason?: string
+): HairyCutDatabase {
+  const req = db.paymentRequests.find((r) => r.id === requestId);
+  if (!req) throw new Error('Demande introuvable.');
+  const nowIso = new Date().toISOString();
+  const nextRenews = new Date(Date.now() + 30 * 86400_000).toISOString();
+
+  return appendAudit(
+    {
+      ...db,
+      paymentRequests: db.paymentRequests.map((r) =>
+        r.id === requestId
+          ? { ...r, status: decision, rejectionReason: rejectionReason?.trim(), reviewedAt: nowIso }
+          : r
+      ),
+      organizations:
+        decision === 'approved'
+          ? db.organizations.map((o) =>
+              o.id === req.organizationId
+                ? {
+                    ...o,
+                    subscriptionPlanId: req.requestedPlanId,
+                    subscriptionStatus: 'active',
+                    subscriptionRenewsAt: nextRenews,
+                  }
+                : o
+            )
+          : db.organizations,
+    },
+    {
+      actorName: 'Koffi Dominique',
+      actorRole: 'super_admin',
+      action: decision === 'approved' ? 'SUBSCRIPTION_APPROVED' : 'SUBSCRIPTION_REJECTED',
+      entityType: 'organization',
+      entityId: req.organizationId,
+      details: `${req.organizationName} — ${req.paymentReference} ${decision === 'approved' ? 'validé' : `refusé (${rejectionReason ?? ''})`}.`,
+    }
+  );
+}
+
+export function moderateMarketplaceProduct(
+  db: HairyCutDatabase,
+  productId: string,
+  status: ProductModerationStatus,
+  reason?: string
+): HairyCutDatabase {
+  const prod = db.products.find((p) => p.id === productId);
+  if (!prod) throw new Error('Produit introuvable.');
+  return appendAudit(
+    {
+      ...db,
+      products: db.products.map((p) =>
+        p.id === productId ? { ...p, moderationStatus: status, rejectionReason: reason?.trim() } : p
+      ),
+    },
+    {
+      actorName: 'Koffi Dominique',
+      actorRole: 'super_admin',
+      action: `PRODUCT_${status.toUpperCase()}`,
+      entityType: 'product',
+      entityId: prod.id,
+      details: `${prod.name} → ${status}${reason ? ` (${reason})` : ''}.`,
+    }
+  );
+}
+
+export function updateSubscriptionPlan(
+  db: HairyCutDatabase,
+  planId: SubscriptionPlanId,
+  patch: Partial<SubscriptionPlan>
+): HairyCutDatabase {
+  return appendAudit(
+    {
+      ...db,
+      plans: db.plans.map((p) => (p.id === planId ? { ...p, ...patch } : p)),
+    },
+    {
+      actorName: 'Koffi Dominique',
+      actorRole: 'super_admin',
+      action: 'PLAN_UPDATED',
+      entityType: 'plan',
+      entityId: planId,
+      details: `Mise à jour dynamique du plan ${planId}.`,
+    }
+  );
+}
+
+export function toggleOrganizationSuspension(
+  db: HairyCutDatabase,
+  orgId: string,
+  reason?: string
+): HairyCutDatabase {
+  const org = db.organizations.find((o) => o.id === orgId);
+  if (!org) throw new Error('Organisation introuvable.');
+  const nextStatus = org.status === 'active' ? 'suspended' : 'active';
+  return appendAudit(
+    {
+      ...db,
+      organizations: db.organizations.map((o) =>
+        o.id === orgId ? { ...o, status: nextStatus, suspensionReason: nextStatus === 'suspended' ? reason : undefined } : o
+      ),
+      establishments: db.establishments.map((e) =>
+        e.organizationId === orgId ? { ...e, status: nextStatus } : e
+      ),
+    },
+    {
+      actorName: 'Koffi Dominique',
+      actorRole: 'super_admin',
+      action: nextStatus === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_REACTIVATED',
+      entityType: 'organization',
+      entityId: org.id,
+      details: `${org.name} ${nextStatus === 'suspended' ? `suspendue (${reason ?? 'Décision admin'})` : 'réactivée'}.`,
+    }
+  );
+}
+
+export function registerNewSalonOwner(
+  db: HairyCutDatabase,
+  input: {
+    organizationName: string;
+    salonName: string;
+    ownerName: string;
+    ownerEmail: string;
+    phone: string;
+    commune: string;
+    address: string;
+    seatCount: number;
+    pin: string;
+  }
+): { db: HairyCutDatabase; establishmentId: string; ownerStaffId: string } {
+  const userId = generateId('usr');
+  const orgId = generateId('org');
+  const estId = generateId('est');
+  const ownerStaffId = generateId('stf');
+  const nowIso = new Date().toISOString();
+  const renewsAt = new Date(Date.now() + 14 * 86400_000).toISOString();
+  const slug = input.salonName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+
+  const seatTotal = Math.max(1, Math.min(30, Math.round(input.seatCount)));
+  const newSeats = Array.from({ length: seatTotal }, (_, idx) => ({
+    id: generateId(`seat_${idx + 1}`),
+    establishmentId: estId,
+    number: idx + 1,
+    label: `Siège ${String(idx + 1).padStart(2, '0')}`,
+    status: 'free' as SeatStatus,
+  }));
+
+  const defaultHours = db.establishments[0]?.openingHours ?? [
+    { day: 'Lundi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Mardi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Mercredi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Jeudi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Vendredi', open: '09:00', close: '21:00', closed: false },
+    { day: 'Samedi', open: '09:00', close: '21:00', closed: false },
+    { day: 'Dimanche', open: '11:00', close: '19:00', closed: false },
+  ];
+
+  const nextDb = appendAudit(
+    {
+      ...db,
+      users: [
+        {
+          id: userId,
+          fullName: input.ownerName.trim(),
+          email: input.ownerEmail.trim(),
+          phone: input.phone.trim(),
+          globalRole: 'customer',
+          status: 'active',
+          createdAt: nowIso,
+          organizationIds: [orgId],
+          establishmentIds: [estId],
+        },
+        ...db.users,
+      ],
+      organizations: [
+        {
+          id: orgId,
+          name: input.organizationName.trim(),
+          ownerUserId: userId,
+          subscriptionPlanId: 'trial',
+          subscriptionStatus: 'trial',
+          subscriptionRenewsAt: renewsAt,
+          gracePeriodDays: 5,
+          status: 'active',
+          createdAt: nowIso,
+        },
+        ...db.organizations,
+      ],
+      establishments: [
+        {
+          id: estId,
+          organizationId: orgId,
+          name: input.salonName.trim(),
+          slug: `${slug}-${estId.slice(-4).toLowerCase()}`,
+          description: `Salon nouvellement inscrit à ${input.commune}, Abidjan.`,
+          phone: input.phone.trim(),
+          email: input.ownerEmail.trim(),
+          address: input.address.trim(),
+          commune: input.commune,
+          city: 'Abidjan',
+          country: "Côte d'Ivoire",
+          rating: 5.0,
+          reviewCount: 0,
+          seatCount: seatTotal,
+          isPublished: false,
+          status: 'active',
+          openingHours: defaultHours,
+          onboarding: {
+            infoCompleted: true,
+            servicesCompleted: false,
+            teamCompleted: true,
+            hoursCompleted: true,
+            cashCompleted: false,
+            published: false,
+          },
+          defaultCommissionRate: 30,
+          productCommissionRate: 10,
+          createdAt: nowIso,
+        },
+        ...db.establishments,
+      ],
+      staff: [
+        ...db.staff,
+        {
+          id: ownerStaffId,
+          establishmentId: estId,
+          fullName: input.ownerName.trim(),
+          role: 'owner',
+          specialty: 'Direction',
+          phone: input.phone.trim(),
+          pinHash: hashPinLocal(input.pin || '1234'),
+          failedPinAttempts: 0,
+          pinLocked: false,
+          serviceCommissionRate: 0,
+          productCommissionRate: 0,
+          active: true,
+          createdAt: nowIso,
+        },
+      ],
+      seats: [...db.seats, ...newSeats],
+      cashSessionOpenByEst: { ...db.cashSessionOpenByEst, [estId]: null },
+      notifications: [
+        {
+          id: generateId('ntf'),
+          title: 'Nouveau salon inscrit',
+          message: `${input.salonName} (${input.commune}) a démarré son essai gratuit 14 jours.`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'superadmin',
+          createdAt: nowIso,
+        },
+        ...db.notifications,
+      ],
+    },
+    {
+      actorName: input.ownerName.trim(),
+      actorRole: 'owner',
+      action: 'SALON_REGISTERED',
+      entityType: 'establishment',
+      entityId: estId,
+      details: `Inscription organisation ${input.organizationName} et salon ${input.salonName} (${seatTotal} sièges).`,
+      establishmentId: estId,
+    }
+  );
+
+  return { db: nextDb, establishmentId: estId, ownerStaffId };
+}
+
+export function toggleServiceActive(db: HairyCutDatabase, serviceId: string): HairyCutDatabase {
+  const srv = db.services.find((s) => s.id === serviceId);
+  if (!srv) return db;
+  return {
+    ...db,
+    services: db.services.map((s) => (s.id === serviceId ? { ...s, active: !s.active } : s)),
+  };
+}
+
+export function createAdditionalEstablishment(
+  db: HairyCutDatabase,
+  input: {
+    organizationId: string;
+    name: string;
+    commune: string;
+    address: string;
+    phone: string;
+    email?: string;
+    seatCount: number;
+    actorName: string;
+    actorRole?: string;
+  }
+): { db: HairyCutDatabase; establishment: Establishment } {
+  const org = db.organizations.find((o) => o.id === input.organizationId);
+  if (!org) throw new Error('Organisation introuvable.');
+  if (org.status !== 'active') {
+    throw new Error('Organisation suspendue : impossible de créer un nouvel établissement.');
+  }
+
+  const plan = db.plans.find((p) => p.id === org.subscriptionPlanId);
+  const currentEstCount = db.establishments.filter((e) => e.organizationId === org.id).length;
+  if (plan && currentEstCount >= plan.maxEstablishments) {
+    throw new Error(
+      `Limite du plan ${plan.name} atteinte (${currentEstCount}/${plan.maxEstablishments} établissements). Passez à un plan supérieur.`
+    );
+  }
+
+  const cleanName = input.name.trim();
+  const cleanCommune = input.commune.trim();
+  const cleanAddress = input.address.trim();
+  const cleanPhone = input.phone.trim();
+  if (!cleanName || !cleanCommune || !cleanAddress) {
+    throw new Error('Veuillez renseigner le nom, la commune et l’adresse du salon.');
+  }
+
+  const estId = generateId('est');
+  const nowIso = new Date().toISOString();
+  const slugBase = cleanName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+
+  const seatTotal = Math.max(1, Math.min(30, Math.round(input.seatCount || 4)));
+  const newSeats = Array.from({ length: seatTotal }, (_, idx) => ({
+    id: generateId(`seat_${idx + 1}`),
+    establishmentId: estId,
+    number: idx + 1,
+    label: `Siège ${String(idx + 1).padStart(2, '0')}`,
+    status: 'free' as SeatStatus,
+  }));
+
+  const orgFirstEst = db.establishments.find((e) => e.organizationId === org.id);
+  const defaultHours = orgFirstEst?.openingHours ?? [
+    { day: 'Lundi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Mardi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Mercredi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Jeudi', open: '09:00', close: '20:00', closed: false },
+    { day: 'Vendredi', open: '09:00', close: '21:00', closed: false },
+    { day: 'Samedi', open: '09:00', close: '21:00', closed: false },
+    { day: 'Dimanche', open: '11:00', close: '19:00', closed: false },
+  ];
+
+  const establishment: Establishment = {
+    id: estId,
+    organizationId: org.id,
+    name: cleanName,
+    slug: `${slugBase || 'salon'}-${estId.slice(-4).toLowerCase()}`,
+    description: `Établissement ${org.name} situé à ${cleanCommune}, Abidjan.`,
+    phone: cleanPhone,
+    email: input.email?.trim() || orgFirstEst?.email || '',
+    address: cleanAddress,
+    commune: cleanCommune,
+    city: 'Abidjan',
+    country: "Côte d'Ivoire",
+    rating: 5.0,
+    reviewCount: 0,
+    seatCount: seatTotal,
+    isPublished: false,
+    status: 'active',
+    openingHours: defaultHours.map((h) => ({ ...h })),
+    onboarding: {
+      infoCompleted: true,
+      servicesCompleted: false,
+      teamCompleted: false,
+      hoursCompleted: true,
+      cashCompleted: false,
+      published: false,
+    },
+    defaultCommissionRate: orgFirstEst?.defaultCommissionRate ?? 30,
+    productCommissionRate: orgFirstEst?.productCommissionRate ?? 10,
+    createdAt: nowIso,
+  };
+
+  const nextDb = appendAudit(
+    {
+      ...db,
+      establishments: [...db.establishments, establishment],
+      seats: [...db.seats, ...newSeats],
+      cashSessionOpenByEst: { ...db.cashSessionOpenByEst, [estId]: null },
+      notifications: [
+        {
+          id: generateId('ntf'),
+          title: 'Nouvel établissement ajouté',
+          message: `${establishment.name} (${establishment.commune}) a été rattaché à ${org.name}.`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'salon',
+          establishmentId: estId,
+          createdAt: nowIso,
+        },
+        ...db.notifications,
+      ],
+    },
+    {
+      actorName: input.actorName.trim() || 'Propriétaire',
+      actorRole: input.actorRole ?? 'owner',
+      action: 'ESTABLISHMENT_CREATED',
+      entityType: 'establishment',
+      entityId: estId,
+      details: `Création établissement ${establishment.name} (${cleanCommune}, ${seatTotal} sièges) — Quota ${currentEstCount + 1}/${plan?.maxEstablishments ?? '∞'}.`,
+      establishmentId: estId,
+    }
+  );
+
+  return { db: nextDb, establishment };
+}
+
+

@@ -1,0 +1,516 @@
+export type GlobalRole = 'super_admin' | 'platform_support' | 'customer';
+
+export type EstablishmentRole =
+  | 'owner'
+  | 'manager'
+  | 'supervisor'
+  | 'cashier'
+  | 'stylist'
+  | 'inventory_manager';
+
+export type Permission =
+  | 'dashboard.view'
+  | 'establishment.view'
+  | 'establishment.update'
+  | 'bookings.view'
+  | 'bookings.create'
+  | 'bookings.update'
+  | 'bookings.cancel'
+  | 'sales.view'
+  | 'sales.create'
+  | 'sales.validate'
+  | 'sales.refund'
+  | 'sales.discount'
+  | 'cash.view'
+  | 'cash.open'
+  | 'cash.close'
+  | 'services.view'
+  | 'services.create'
+  | 'services.update'
+  | 'services.delete'
+  | 'customers.view'
+  | 'customers.create'
+  | 'customers.update'
+  | 'staff.view'
+  | 'staff.create'
+  | 'staff.update'
+  | 'staff.suspend'
+  | 'inventory.view'
+  | 'inventory.update'
+  | 'finance.view'
+  | 'finance.expenses.manage'
+  | 'finance.reports.view'
+  | 'subscriptions.view'
+  | 'subscriptions.manage'
+  | 'marketplace.manage';
+
+export type SubscriptionPlanId = 'trial' | 'essentiel' | 'pro' | 'reseau';
+
+export type SubscriptionStatus =
+  | 'trial'
+  | 'active'
+  | 'past_due'
+  | 'suspended'
+  | 'expired'
+  | 'cancelled';
+
+export type SeatStatus = 'free' | 'occupied' | 'waiting' | 'in_progress' | 'cleaning';
+
+export type TicketStatus =
+  | 'draft'
+  | 'open'
+  | 'in_progress'
+  | 'pending_payment'
+  | 'paid'
+  | 'cancelled'
+  | 'refunded';
+
+export type PaymentMethod = 'cash' | 'wave' | 'orange_money' | 'mtn_momo' | 'card' | 'combined';
+
+export type BookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'no_show';
+
+export type OrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'preparing'
+  | 'ready'
+  | 'shipped'
+  | 'delivered'
+  | 'cancelled'
+  | 'refunded';
+
+export type ProductModerationStatus = 'approved' | 'pending' | 'rejected' | 'suspended';
+
+export interface UserAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  globalRole: GlobalRole;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  organizationIds: string[];
+  establishmentIds: string[];
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  ownerUserId: string;
+  subscriptionPlanId: SubscriptionPlanId;
+  subscriptionStatus: SubscriptionStatus;
+  subscriptionRenewsAt: string;
+  gracePeriodDays: number;
+  status: 'active' | 'suspended';
+  suspensionReason?: string;
+  createdAt: string;
+}
+
+export interface OpeningHour {
+  day: string;
+  open: string;
+  close: string;
+  closed: boolean;
+}
+
+export interface OnboardingState {
+  infoCompleted: boolean;
+  servicesCompleted: boolean;
+  teamCompleted: boolean;
+  hoursCompleted: boolean;
+  cashCompleted: boolean;
+  published: boolean;
+}
+
+export interface Establishment {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  description: string;
+  phone: string;
+  email: string;
+  address: string;
+  commune: string;
+  city: string;
+  country: string;
+  imageUrl?: string;
+  rating: number;
+  reviewCount: number;
+  seatCount: number;
+  isPublished: boolean;
+  status: 'active' | 'suspended';
+  openingHours: OpeningHour[];
+  onboarding: OnboardingState;
+  defaultCommissionRate: number; // integer percentage e.g. 30
+  productCommissionRate: number; // integer percentage e.g. 10
+  createdAt: string;
+}
+
+export interface StaffMember {
+  id: string;
+  establishmentId: string;
+  fullName: string;
+  role: EstablishmentRole;
+  specialty: string;
+  phone: string;
+  pinHash: string;
+  failedPinAttempts: number;
+  pinLocked: boolean;
+  serviceCommissionRate: number; // integer %
+  productCommissionRate: number; // integer %
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ServiceItem {
+  id: string;
+  establishmentId: string;
+  category: string;
+  name: string;
+  description: string;
+  priceXof: number; // integer XOF
+  durationMin: number;
+  active: boolean;
+  popular?: boolean;
+}
+
+export interface ProductItem {
+  id: string;
+  establishmentId: string;
+  name: string;
+  slug: string;
+  description: string;
+  category: string;
+  priceXof: number; // integer XOF
+  promoPriceXof?: number;
+  stockQty: number;
+  lowStockThreshold: number;
+  imageUrl?: string;
+  publishedToMarketplace: boolean;
+  moderationStatus: ProductModerationStatus;
+  rejectionReason?: string;
+  rating: number;
+  reviewCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  establishmentId: string;
+  productId: string;
+  productName: string;
+  type: 'in' | 'out' | 'sale' | 'return' | 'adjustment' | 'loss';
+  deltaQty: number;
+  resultingQty: number;
+  reason: string;
+  referenceId?: string;
+  operatorName: string;
+  createdAt: string;
+}
+
+export interface CustomerRecord {
+  id: string;
+  establishmentId: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  loyaltyPoints: number;
+  totalVisits: number;
+  totalSpentXof: number; // integer XOF
+  notes: string;
+  lastVisitAt?: string;
+  createdAt: string;
+}
+
+export interface SalonSeat {
+  id: string;
+  establishmentId: string;
+  number: number;
+  label: string;
+  status: SeatStatus;
+  assignedStylistId?: string;
+  activeTicketId?: string;
+}
+
+export interface TicketLineItem {
+  id: string;
+  kind: 'service' | 'product';
+  refId: string;
+  name: string;
+  unitPriceXof: number; // integer XOF
+  qty: number;
+}
+
+export interface PaymentEntry {
+  id: string;
+  method: Exclude<PaymentMethod, 'combined'>;
+  amountXof: number; // integer XOF
+  reference?: string;
+  createdAt: string;
+}
+
+export interface TicketRecord {
+  id: string;
+  reference: string;
+  establishmentId: string;
+  customerId?: string;
+  customerName: string;
+  stylistId?: string;
+  stylistName?: string;
+  seatId?: string;
+  items: TicketLineItem[];
+  subtotalXof: number;
+  discountXof: number;
+  totalXof: number;
+  paidXof: number;
+  payments: PaymentEntry[];
+  status: TicketStatus;
+  refundReason?: string;
+  idempotencyKey?: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
+export interface BookingRecord {
+  id: string;
+  reference: string;
+  establishmentId: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  serviceId: string;
+  serviceName: string;
+  stylistId: string;
+  stylistName: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  durationMin: number;
+  amountXof: number;
+  depositXof: number;
+  status: BookingStatus;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  establishmentId: string;
+  category: string;
+  label: string;
+  amountXof: number;
+  paymentMethod: Exclude<PaymentMethod, 'combined'>;
+  operatorName: string;
+  date: string;
+  createdAt: string;
+}
+
+export interface CommissionTransaction {
+  id: string;
+  establishmentId: string;
+  ticketId: string;
+  ticketReference: string;
+  stylistId: string;
+  stylistName: string;
+  kind: 'service' | 'product';
+  baseAmountXof: number;
+  ratePercent: number; // snapshot at sale time
+  commissionXof: number;
+  createdAt: string;
+}
+
+export interface CashClosingRecord {
+  id: string;
+  establishmentId: string;
+  openingFloatXof: number;
+  cashInXof: number;
+  cashExpensesXof: number;
+  cashRefundsXof: number;
+  theoreticalBalanceXof: number;
+  actualBalanceXof: number;
+  varianceXof: number;
+  operatorName: string;
+  notes: string;
+  closedAt: string;
+}
+
+export interface MarketplaceOrderItem {
+  productId: string;
+  productName: string;
+  establishmentId: string;
+  establishmentName: string;
+  unitPriceXof: number;
+  qty: number;
+  lineTotalXof: number;
+  commissionRatePercent: number;
+  platformCommissionXof: number;
+}
+
+export interface VendorSubOrder {
+  id: string;
+  parentOrderId: string;
+  reference: string;
+  establishmentId: string;
+  establishmentName: string;
+  items: MarketplaceOrderItem[];
+  subtotalXof: number;
+  platformCommissionXof: number;
+  vendorNetXof: number;
+  status: OrderStatus;
+  fulfillmentMode: 'pickup' | 'seller_delivery';
+  updatedAt: string;
+}
+
+export interface MarketplaceOrder {
+  id: string;
+  reference: string;
+  customerUserId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  fulfillmentMode: 'pickup' | 'seller_delivery';
+  paymentMethod: Exclude<PaymentMethod, 'combined'>;
+  paymentStatus: 'pending_verification' | 'confirmed';
+  subtotalXof: number;
+  deliveryFeeXof: number;
+  totalXof: number;
+  platformCommissionXof: number;
+  subOrders: VendorSubOrder[];
+  idempotencyKey?: string;
+  createdAt: string;
+}
+
+export interface SubscriptionPlan {
+  id: SubscriptionPlanId;
+  name: string;
+  description: string;
+  monthlyPriceXof: number;
+  trialDays: number;
+  maxEstablishments: number;
+  maxStaff: number;
+  marketplaceEnabled: boolean;
+  advancedReportsEnabled: boolean;
+  visible: boolean;
+  sortOrder: number;
+}
+
+export interface ManualSubscriptionPaymentRequest {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  requestedPlanId: SubscriptionPlanId;
+  amountXof: number;
+  provider: 'wave' | 'orange_money' | 'mtn_momo' | 'virement';
+  paymentReference: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  reference: string;
+  organizationName: string;
+  requesterName: string;
+  category: 'technique' | 'facturation' | 'marketplace' | 'compte';
+  priority: 'basse' | 'normale' | 'haute';
+  subject: string;
+  status: 'open' | 'in_progress' | 'resolved';
+  messages: { sender: string; body: string; createdAt: string }[];
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details: string;
+  establishmentId?: string;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  message: string;
+  channel: 'in_app' | 'email' | 'sms' | 'whatsapp';
+  status: 'unread' | 'read';
+  target: 'salon' | 'superadmin' | 'customer';
+  establishmentId?: string;
+  createdAt: string;
+}
+
+export interface PlatformSettings {
+  platformName: string;
+  supportPhone: string;
+  supportEmail: string;
+  defaultCurrency: 'XOF';
+  timezone: 'Africa/Abidjan';
+  marketplaceCommissionRate: number; // integer %
+  deliveryFeeXof: number;
+  maintenanceMode: boolean;
+}
+
+export interface HairyCutDatabase {
+  users: UserAccount[];
+  organizations: Organization[];
+  establishments: Establishment[];
+  staff: StaffMember[];
+  services: ServiceItem[];
+  products: ProductItem[];
+  inventoryMovements: InventoryMovement[];
+  customers: CustomerRecord[];
+  seats: SalonSeat[];
+  tickets: TicketRecord[];
+  bookings: BookingRecord[];
+  expenses: ExpenseRecord[];
+  commissions: CommissionTransaction[];
+  cashClosings: CashClosingRecord[];
+  orders: MarketplaceOrder[];
+  plans: SubscriptionPlan[];
+  paymentRequests: ManualSubscriptionPaymentRequest[];
+  supportTickets: SupportTicket[];
+  auditLogs: AuditLogEntry[];
+  notifications: AppNotification[];
+  platformSettings: PlatformSettings;
+  idempotencyKeys: string[];
+  cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
+}
+
+export type AppUniverse = 'public' | 'customer' | 'salon' | 'superadmin';
+export type PublicTab = 'home' | 'salons' | 'boutique' | 'salon_detail';
+export type SalonNavSection =
+  | 'overview'
+  | 'pos'
+  | 'tickets'
+  | 'calendar'
+  | 'services'
+  | 'customers'
+  | 'team'
+  | 'inventory'
+  | 'finance'
+  | 'boutique'
+  | 'onboarding'
+  | 'settings';
+export type AdminNavSection =
+  | 'overview'
+  | 'salons'
+  | 'users'
+  | 'plans'
+  | 'payments'
+  | 'marketplace'
+  | 'support'
+  | 'audit'
+  | 'settings';
