@@ -535,3 +535,23 @@ clientes ayant réservé en ligne (voie B annoncée en ligne, voie R rendez-vous
   téléphone » dans `tests/tenantQueue.test.ts` (8/8) · suite complète
   **102/102** ✅ · `npm run typecheck` ✅ · `npm run build` ✅ · aperçu dev
   port 3000 actif (health OK).
+
+### Connexion Neon — préparation production ✅
+
+Le chemin Neon était déjà complet dans le code (`NEON_DATABASE_URL`/`DATABASE_URL`
+→ pool `pg` SSL, migrations 001-009 automatiques et idempotentes au démarrage,
+RLS forcée + contexte tenant par `set_config` transactionnel, aucun rôle
+applicatif requis). Durcissement au démarrage : si une base externe est
+**configurée mais injoignable**, le serveur s'arrête immédiatement (code 1)
+avec un message de diagnostic explicite, au lieu de démarrer en mode dégradé
+silencieux qui masquerait une erreur de configuration. Le mode local PGlite
+(sans variable) est inchangé. Guide opérateur complet :
+`docs/deployment/NEON.md` (endpoint poolé vs direct, rôle `neondb_owner` sans
+BYPASSRLS, définition de la variable en Vercel ou `.env` local, vérification
+via `/api/health` → `neonConfigured:true`). `.env` est déjà ignoré par Git.
+
+Vérifications : boot avec URL invalide → arrêt immédiat code 1 + message clair
+(testé) ; boot local sans variable → health `tableCount:72` ;
+`npm run typecheck` ✅ · `npm run build` ✅ · `npm test` **102/102** ✅.
+La variable elle-même se définit côté hébergeur (Vercel) ou en `.env` local —
+aucun secret ne transite par le dépôt ni par le chat.

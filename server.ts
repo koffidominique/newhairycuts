@@ -23,7 +23,7 @@ import {
   verifyBearerSession,
   verifyPrivateAdminRoute,
 } from './server/auth.ts';
-import { getRuntimeDatabase, initRuntimeDatabase } from './server/runtime.ts';
+import { getRuntimeDatabase, initRuntimeDatabase, isExternalDatabaseConfigured } from './server/runtime.ts';
 import {
   loginUser,
   registerSalonOwnerApplication,
@@ -662,7 +662,15 @@ async function startServer() {
   try {
     await initRuntimeDatabase();
   } catch (err) {
-    console.error('[db] initialisation impossible (le serveur démarre en mode dégradé):', err instanceof Error ? err.message : err);
+    console.error('[db] initialisation impossible:', err instanceof Error ? err.message : err);
+    if (isExternalDatabaseConfigured()) {
+      // Base externe configurée mais injoignable : arrêt immédiat plutôt qu'un
+      // mode dégradé silencieux qui masquerait une erreur de configuration
+      // (mauvaise chaîne, sslmode, rôle…) et ferait diverger les données.
+      console.error('[db] NEON_DATABASE_URL/DATABASE_URL est définie mais la connexion a échoué — vérifiez la chaîne de connexion Neon (hôte, mot de passe, sslmode=require, endpoint poolé) puis redémarrez.');
+      process.exit(1);
+    }
+    console.error('[db] démarrage en mode dégradé (base locale PGlite uniquement) :', err instanceof Error ? err.message : err);
   }
   const app = express();
   app.set('trust proxy', 1);
