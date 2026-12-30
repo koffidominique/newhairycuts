@@ -539,7 +539,7 @@ async function dtoForClient(
 
 export interface CreateQueueTicketInput {
   source?: QueueSource;
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   serviceId?: string;
   serviceName?: string;
@@ -596,7 +596,7 @@ async function insertTicket(
       day,
       params.source,
       params.kind,
-      params.input.customerName.trim().slice(0, 120),
+      (params.input.customerName ?? '').trim().slice(0, 120),
       (params.input.customerPhone?.trim() ?? '').slice(0, 40),
       params.customerUserId,
       service.serviceId,
@@ -620,15 +620,15 @@ async function insertTicket(
     action: 'QUEUE_TICKET_CREATED',
     entityType: 'queue_ticket',
     entityId: id,
-    details: `Ticket ${label} créé (${params.source}) pour ${row.customer_name}.`,
+    details: `Ticket ${label} créé (${params.source}) pour ${row.customer_name?.trim() || 'client de passage'}.`,
     establishmentId,
   }).catch(() => undefined);
   return row;
 }
 
-function validateCreateInput(input: CreateQueueTicketInput): string | null {
+function validateCreateInput(input: CreateQueueTicketInput, requireName = true): string | null {
   const name = input.customerName?.trim() ?? '';
-  if (name.length < 2) return 'Nom du client requis (min. 2 caractères).';
+  if (requireName && name.length < 2) return 'Nom du client requis (min. 2 caractères).';
   const phone = input.customerPhone?.trim() ?? '';
   if (phone.length > 0 && phone.length < 6) return 'Téléphone invalide (min. 6 caractères si renseigné).';
   return null;
@@ -678,9 +678,11 @@ export async function createQueueTicket(
     });
   }
 
-  const invalidMessage = validateCreateInput(input);
-  if (invalidMessage) return fail('INVALID_PAYLOAD', invalidMessage);
   const source: QueueSource = input.source === 'online' ? 'online' : 'walkin';
+  // Client de passage (walkin) : numéro seul, ni nom ni téléphone requis.
+  // Les sources en ligne conservent l'identité complète (nom + téléphone).
+  const invalidMessage = validateCreateInput(input, source === 'online');
+  if (invalidMessage) return fail('INVALID_PAYLOAD', invalidMessage);
 
   return db.withTenantContext([establishmentId], async (client) => {
     await refreshQueue(client, establishmentId, day, organizationId);
@@ -720,7 +722,7 @@ export async function createPublicQueueTicket(
     if (!estRes.rows[0]?.is_published) return null;
     await refreshQueue(client, establishmentId, day, organizationId);
     const row = await insertTicket(client, establishmentId, {
-      actorName: input.customerName.trim(),
+      actorName: (input.customerName ?? '').trim(),
       createdBy: customerUserId ?? 'public',
       organizationId,
       customerUserId,

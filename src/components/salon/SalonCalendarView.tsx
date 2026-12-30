@@ -162,34 +162,34 @@ export function SalonCalendarView({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {bookings.length === 0 ? (
           <ElevatedCard interactive={false} className="col-span-full p-10 text-center">
-            <CalendarIcon className="w-8 h-8 mx-auto text-black mb-2" />
+            <CalendarIcon className="w-8 h-8 mx-auto text-ink mb-2" />
             <p className="text-sm font-medium">Aucun rendez-vous sur cette vue.</p>
           </ElevatedCard>
         ) : (
           bookings.map((b) => (
             <ElevatedCard key={b.id} className="p-5 flex flex-col justify-between gap-4">
               <div>
-                <div className="flex items-center justify-between text-xs text-black dark:text-white">
+                <div className="flex items-center justify-between text-xs text-ink">
                   <span className="font-mono font-semibold">{b.reference}</span>
-                  <span className="font-semibold text-black dark:text-white">
+                  <span className="font-semibold text-ink">
                     {STATUS_LABEL[b.status]}
                   </span>
                 </div>
-                <h3 className="mt-2 text-base font-bold text-black dark:text-white">
+                <h3 className="mt-2 text-base font-bold text-ink">
                   {b.customerName}
                 </h3>
-                <p className="text-xs text-black dark:text-white">{b.serviceName}</p>
-                <div className="mt-3 flex items-center gap-2 text-xs font-mono text-black dark:text-white">
+                <p className="text-xs text-ink">{b.serviceName}</p>
+                <div className="mt-3 flex items-center gap-2 text-xs font-mono text-ink">
                   <Clock className="w-3.5 h-3.5" />
                   <span>
                     {b.date} · {b.startTime}–{b.endTime}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-black dark:text-white">
+                <p className="mt-1 text-xs text-ink">
                   Coiffeur : {b.stylistName} · {formatXof(b.amountXof)}
                 </p>
               </div>
-              <div className="pt-3 border-t border-black dark:border-white flex flex-wrap gap-2">
+              <div className="pt-3 border-t border-line flex flex-wrap gap-2">
                 {b.status === 'pending' && (
                   <MotionButton size="sm" onClick={() => handleStatus(b.id, 'confirmed')}>
                     Confirmer

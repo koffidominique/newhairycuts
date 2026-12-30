@@ -211,12 +211,12 @@ export function SalonSignupModal({
             />
           </div>
         </div>
-        <p className="text-[11px] leading-relaxed text-black dark:text-white">
+        <p className="text-[11px] leading-relaxed text-ink">
           Après validation par le Webmaster, vous configurerez votre salon en 3 étapes
           (informations, services et équipe). Aucun accès au tableau de bord n’est ouvert avant approbation.
         </p>
 
-        <label className="flex items-center gap-2.5 text-xs text-black dark:text-white cursor-pointer pt-1">
+        <label className="flex items-center gap-2.5 text-xs text-ink cursor-pointer pt-1">
           <input
             type="checkbox"
             checked={accepted}

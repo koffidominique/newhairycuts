@@ -45,6 +45,10 @@ export interface SalonQueueViewProps {
   onServerSynced?: () => void;
 }
 
+/** Nom d'affichage d'un ticket : les clientes de passage n'ont pas de nom enregistré. */
+const ticketName = (t: { customerName?: string | null }) =>
+  t.customerName?.trim() ? t.customerName : 'Client de passage';
+
 const SOURCE_LABELS: Record<string, string> = {
   walkin: 'Sur place',
   online: 'En ligne',
@@ -87,8 +91,6 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
   const [earlyInput, setEarlyInput] = useState('20');
   const [settingsBusy, setSettingsBusy] = useState(false);
 
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [preferredStylistId, setPreferredStylistId] = useState('');
   const [priority, setPriority] = useState(false);
@@ -200,8 +202,8 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
       const t = res.ticket;
       onNotify(
         t.effectiveAt && t.bookingStartAt && new Date(t.effectiveAt).getTime() < new Date(t.checkedInAt ?? '').getTime()
-          ? `${t.customerName} présent : rang effectif à son heure de RDV (${formatTimeFr(t.bookingStartAt)}).`
-          : `${t.customerName} présent : ajouté en file à son heure d’arrivée.`,
+          ? `${ticketName(t)} présent : rang effectif à son heure de RDV (${formatTimeFr(t.bookingStartAt)}).`
+          : `${ticketName(t)} présent : ajouté en file à son heure d’arrivée.`,
         'success'
       );
       await refresh();
@@ -237,17 +239,11 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!authToken) return;
-    if (name.trim().length < 2) {
-      onNotify('Indiquez le nom du client.', 'error');
-      return;
-    }
     setCreateBusy(true);
     try {
       const chosenService = services.find((s) => s.id === serviceId);
       const res = await createQueueTicketViaApi(authToken, establishment.id, {
         source: 'walkin',
-        customerName: name.trim(),
-        customerPhone: phone.trim() || undefined,
         serviceId: serviceId || undefined,
         serviceName: chosenService?.name,
         stylistId: preferredStylistId || undefined,
@@ -255,8 +251,6 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
         notes: notes.trim() || undefined,
       });
       onNotify(`Ticket ${res.ticket.label} créé (position ${res.ticket.position ?? '—'}).`, 'success');
-      setName('');
-      setPhone('');
       setPriority(false);
       setNotes('');
       await refresh();
@@ -290,9 +284,9 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
   if (!authToken) {
     return (
       <ElevatedCard interactive={false} className="p-8 text-center space-y-2">
-        <Users className="w-8 h-8 mx-auto text-black" />
+        <Users className="w-8 h-8 mx-auto text-ink" />
         <p className="text-sm font-medium">File d’attente</p>
-        <p className="text-xs text-black">
+        <p className="text-xs text-ink">
           Connectez-vous avec votre compte salon pour numéroter vos clients présents, fusionner vos rendez-vous et suivre les temps d’attente en temps réel.
         </p>
       </ElevatedCard>
@@ -325,7 +319,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
         {statCards.map((card) => (
           <ElevatedCard key={card.label} interactive={false} className="p-3.5 text-center">
             <p className="text-lg font-extrabold tabular-nums">{card.value}</p>
-            <p className="text-[11px] text-black">{card.label}</p>
+            <p className="text-[11px] text-ink">{card.label}</p>
           </ElevatedCard>
         ))}
       </div>
@@ -374,10 +368,10 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               {callBusy
                 ? 'Appel…'
                 : waiting.length > 0
-                  ? `Appeler ${waiting[0].label} — ${waiting[0].customerName}`
+                  ? `Appeler ${waiting[0].label} — ${ticketName(waiting[0])}`
                   : 'Aucun client présent en attente'}
             </MotionButton>
-            <p className="text-[11px] text-black">
+            <p className="text-[11px] text-ink">
               Ordre : temps effectif (heure d’arrivée ou heure de RDV honorée), puis VIP, puis ancienneté. Un rendez-vous réservé n’est appelé que par son coiffeur.
             </p>
           </ElevatedCard>
@@ -385,14 +379,9 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
           <ElevatedCard interactive={false} className="p-4">
             <h3 className="text-sm font-bold mb-3">Nouveau client sur place</h3>
             <form onSubmit={handleCreate} className="space-y-2.5">
-              <div>
-                <label className={LABEL_CLASS}>Nom du client *</label>
-                <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Ex. Aya Koné" className={INPUT_CLASS} />
-              </div>
-              <div>
-                <label className={LABEL_CLASS}>Téléphone (optionnel)</label>
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+225…" className={INPUT_CLASS} />
-              </div>
+              <p className="text-[11px] text-muted">
+                Client de passage : seul le numéro de file est attribué, sans nom ni téléphone. Les clientes ayant réservé en ligne conservent leurs coordonnées.
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className={LABEL_CLASS}>Prestation</label>
@@ -441,7 +430,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               <span className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4" /> Réglages de la file
               </span>
-              <span className="text-[11px] font-normal text-black">grâce {graceMinutes} min</span>
+              <span className="text-[11px] font-normal text-ink">grâce {graceMinutes} min</span>
             </button>
             {showSettings && (
               <form onSubmit={handleSaveSettings} className="mt-3 space-y-2.5">
@@ -455,7 +444,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                     onChange={(e) => setGraceInput(e.target.value)}
                     className={INPUT_CLASS}
                   />
-                  <p className="text-[11px] text-black mt-1">
+                  <p className="text-[11px] text-ink mt-1">
                     Passé ce délai sans présentation, la place réservée est libérée au profit du prochain client présent.
                   </p>
                 </div>
@@ -469,7 +458,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                     onChange={(e) => setEarlyInput(e.target.value)}
                     className={INPUT_CLASS}
                   />
-                  <p className="text-[11px] text-black mt-1">
+                  <p className="text-[11px] text-ink mt-1">
                     Fenêtre pendant laquelle le client est attendu à l’accueil (affichage « attendu »).
                   </p>
                 </div>
@@ -492,8 +481,8 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="text-2xl font-extrabold tabular-nums">{t.label}</p>
-                        <p className="text-sm font-semibold">{t.customerName}</p>
-                        <p className="text-[11px] text-black">
+                        <p className="text-sm font-semibold">{ticketName(t)}</p>
+                        <p className="text-[11px] text-ink">
                           {t.serviceName || 'Prestation libre'} · attente {formatWaitMinutes(t.waitMinutes)}
                           {t.stylistName ? ` · avec ${t.stylistName}` : ''}
                           {t.seatLabel ? ` · ${t.seatLabel}` : ''}
@@ -502,8 +491,8 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                       <span
                         className={`shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${
                           t.status === 'CALLED'
-                            ? 'bg-white text-black'
-                            : 'bg-white text-black'
+                            ? 'bg-surface text-ink'
+                            : 'bg-surface text-ink'
                         }`}
                       >
                         {t.status === 'CALLED' ? 'Appelé' : 'En service'}
@@ -540,12 +529,12 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
           <ElevatedCard interactive={false} className="p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-sm font-bold">Clients présents en attente ({waiting.length})</h3>
-              <span className="text-[11px] text-black flex items-center gap-1">
+              <span className="text-[11px] text-ink flex items-center gap-1">
                 <Clock className="w-3 h-3" /> actualisation automatique
               </span>
             </div>
             {loaded && waiting.length === 0 && servingNow.length === 0 && expected.length === 0 && (
-              <p className="text-xs text-black py-6 text-center">
+              <p className="text-xs text-ink py-6 text-center">
                 Aucun client en attente. Numérotez un client arrivé ou marquez un rendez-vous comme présent ci-dessous.
               </p>
             )}
@@ -553,29 +542,29 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               {waiting.map((t) => (
                 <div
                   key={t.id}
-                  className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-white dark:bg-black"
+                  className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-surface"
                 >
                   <div className="text-center w-16 shrink-0">
                     <p className="text-xl font-extrabold tabular-nums leading-none">{t.label}</p>
-                    <p className="text-[10px] text-black mt-1">
+                    <p className="text-[10px] text-ink mt-1">
                       {t.position ? `#${t.position}` : ''} · {SOURCE_LABELS[t.source] ?? t.source}
                     </p>
                   </div>
                   <div className="flex-1 min-w-[170px]">
                     <p className="text-sm font-semibold flex items-center gap-2 flex-wrap">
-                      {t.customerName}
+                      {ticketName(t)}
                       {t.priority && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-black text-white dark:bg-white dark:text-black">
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-primary text-on-primary">
                           VIP
                         </span>
                       )}
                       {t.kind === 'booking' && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white text-black">
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-surface text-ink">
                           RDV {t.bookingStartAt ? formatTimeFr(t.bookingStartAt) : ''}
                         </span>
                       )}
                     </p>
-                    <p className="text-[11px] text-black">
+                    <p className="text-[11px] text-ink">
                       {t.serviceName || 'Prestation libre'}
                       {t.kind === 'booking' && t.reservedStylistId
                         ? ` · réservé pour ${t.stylistName || 'son coiffeur'}`
@@ -591,7 +580,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                       <Clock className="w-3 h-3" />
                       {formatWaitMinutes(liveWaitMinutes(t, nowTick))}
                     </p>
-                    <p className="text-[10px] text-black">
+                    <p className="text-[10px] text-ink">
                       {t.estimatedWaitMinutes != null ? `≈ ${formatWaitMinutes(t.estimatedWaitMinutes)} avant appel` : ''}
                     </p>
                   </div>
@@ -611,20 +600,20 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
             </div>
 
             {finished.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-black dark:border-white">
+              <div className="mt-4 pt-3 border-t border-line">
                 <button
                   type="button"
                   onClick={() => setShowFinished((v) => !v)}
-                  className="text-xs font-semibold text-black dark:text-white cursor-pointer"
+                  className="text-xs font-semibold text-ink cursor-pointer"
                 >
                   {showFinished ? 'Masquer' : 'Afficher'} les tickets terminés aujourd’hui ({finished.length})
                 </button>
                 {showFinished && (
                   <div className="mt-2 space-y-1">
                     {finished.map((t) => (
-                      <p key={t.id} className="text-[11px] text-black flex justify-between gap-2">
+                      <p key={t.id} className="text-[11px] text-ink flex justify-between gap-2">
                         <span>
-                          <strong className="text-black dark:text-white">{t.label}</strong> · {t.customerName} · {t.serviceName || '—'}
+                          <strong className="text-ink">{t.label}</strong> · {ticketName(t)} · {t.serviceName || '—'}
                         </span>
                         <span>
                           {t.status === 'DONE'
@@ -649,10 +638,10 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               <h3 className="text-sm font-bold flex items-center gap-2">
                 <CalendarCheck className="w-4 h-4" /> Rendez-vous du jour en attente d’arrivée ({expected.length})
               </h3>
-              <span className="text-[11px] text-black">grâce : {graceMinutes} min</span>
+              <span className="text-[11px] text-ink">grâce : {graceMinutes} min</span>
             </div>
             {expected.length === 0 ? (
-              <p className="text-xs text-black py-4 text-center">
+              <p className="text-xs text-ink py-4 text-center">
                 Aucun rendez-vous confirmé en attente d’arrivée aujourd’hui.
               </p>
             ) : (
@@ -666,17 +655,17 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                       key={t.id}
                       className={`flex flex-wrap items-center gap-3 p-3 rounded-xl border ${
                         overdue
-                          ? 'border-black bg-white dark:bg-black'
+                          ? 'border-line bg-surface'
                           : dueSoon
-                            ? 'border-black bg-white dark:bg-black'
-                            : 'border-transparent bg-white dark:bg-black'
+                            ? 'border-line bg-surface'
+                            : 'border-transparent bg-surface'
                       }`}
                     >
                       <div className="text-center w-20 shrink-0">
                         <p className="text-lg font-extrabold tabular-nums leading-none">
                           {t.bookingStartAt ? formatTimeFr(t.bookingStartAt) : t.label}
                         </p>
-                        <p className="text-[10px] text-black mt-1">
+                        <p className="text-[10px] text-ink mt-1">
                           {t.label}
                           {delta !== null
                             ? overdue
@@ -686,8 +675,8 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                         </p>
                       </div>
                       <div className="flex-1 min-w-[170px]">
-                        <p className="text-sm font-semibold">{t.customerName}</p>
-                        <p className="text-[11px] text-black">
+                        <p className="text-sm font-semibold">{ticketName(t)}</p>
+                        <p className="text-[11px] text-ink">
                           {t.serviceName || 'Prestation libre'}
                           {t.stylistName ? ` · avec ${t.stylistName} (réservé)` : ''}
                           {t.customerPhone ? ` · ${t.customerPhone}` : ''}
@@ -707,7 +696,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                 })}
               </div>
             )}
-            <p className="text-[11px] text-black mt-3">
+            <p className="text-[11px] text-ink mt-3">
               À l’heure réservée (+ grâce), un rendez-vous non présenté est libéré automatiquement : le prochain client présent prend la place. S’il se présente ensuite, il rejoint la file à son heure d’arrivée.
             </p>
           </ElevatedCard>
@@ -716,31 +705,31 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
 
       {/* Mode écran d'affichage (TV d'accueil) */}
       {displayMode && (
-        <div className="fixed inset-0 z-50 bg-black text-white overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-night text-on-primary overflow-y-auto">
           <div className="max-w-6xl mx-auto px-6 py-8 min-h-full flex flex-col">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-sm uppercase tracking-widest text-white/60">{establishment.name} · File d’attente</p>
+                <p className="text-sm uppercase tracking-widest text-on-primary/60">{establishment.name} · File d’attente</p>
                 <h2 className="text-3xl font-extrabold mt-1">Clients appelés</h2>
               </div>
-              <MotionButton variant="ghost" size="sm" onClick={() => setDisplayMode(false)} className="text-white">
+              <MotionButton variant="ghost" size="sm" onClick={() => setDisplayMode(false)} className="text-on-primary hover:text-on-primary hover:bg-on-primary/10">
                 <X className="w-4 h-4" /> Fermer
               </MotionButton>
             </div>
 
             {servingNow.length === 0 ? (
-              <p className="flex-1 flex items-center justify-center text-2xl text-white/70 py-24">
+              <p className="flex-1 flex items-center justify-center text-2xl text-on-primary/70 py-24">
                 Aucun appel en cours — présentez-vous à l’accueil pour un numéro.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-10">
                 {servingNow.map((t) => (
-                  <div key={t.id} className="rounded-3xl bg-white text-black p-6 text-center shadow-2xl">
+                  <div key={t.id} className="rounded-3xl bg-surface text-ink p-6 text-center shadow-2xl">
                     <p className="text-6xl font-black tabular-nums tracking-tight">{t.label}</p>
-                    <p className="mt-2 text-sm font-semibold text-black">
+                    <p className="mt-2 text-sm font-semibold text-ink">
                       {t.status === 'CALLED' ? 'Merci de vous présenter au siège indiqué' : 'Prise en charge en cours'}
                     </p>
-                    <p className="text-xs text-black mt-1">
+                    <p className="text-xs text-ink mt-1">
                       {[t.seatLabel ? `Siège ${t.seatLabel}` : '', t.stylistName ? `avec ${t.stylistName}` : '']
                         .filter(Boolean)
                         .join(' · ')}
@@ -750,19 +739,19 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               </div>
             )}
 
-            <div className="mt-auto pt-10 flex flex-wrap gap-6 text-white/70 text-sm">
+            <div className="mt-auto pt-10 flex flex-wrap gap-6 text-on-primary/70 text-sm">
               <span>
-                Clients présents en attente : <strong className="text-white text-lg">{waiting.length}</strong>
+                Clients présents en attente : <strong className="text-on-primary text-lg">{waiting.length}</strong>
               </span>
               <span>
                 Attente moyenne :{' '}
-                <strong className="text-white text-lg">
+                <strong className="text-on-primary text-lg">
                   {stats?.averageWaitMinutes != null ? formatWaitMinutes(stats.averageWaitMinutes) : '—'}
                 </strong>
               </span>
               <span>
                 Prochain RDV :{' '}
-                <strong className="text-white text-lg">
+                <strong className="text-on-primary text-lg">
                   {expected[0]?.bookingStartAt ? formatDateTimeFr(expected[0].bookingStartAt) : '—'}
                 </strong>
               </span>

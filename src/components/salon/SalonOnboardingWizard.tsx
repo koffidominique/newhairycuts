@@ -484,29 +484,29 @@ export function SalonOnboardingWizard({
       <ElevatedCard interactive={false} className="p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-mono font-semibold text-black">
+            <p className="text-xs font-mono font-semibold text-ink">
               CONFIGURATION INITIALE · ÉTAPE {step} / 3
             </p>
             <h2 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight">
               Bienvenue sur Hair&amp;Cuts 225, {operatorName}
             </h2>
-            <p className="mt-1 text-sm text-black dark:text-white">
+            <p className="mt-1 text-sm text-ink">
               Renseignez les informations essentielles de votre salon en 3 étapes rapides pour démarrer.
             </p>
             {serverMode && (
-              <p className="mt-2 text-[11px] font-medium text-black">
+              <p className="mt-2 text-[11px] font-medium text-ink">
                 Progression synchronisée sur le serveur — reprenable à tout moment, même après déconnexion.
               </p>
             )}
           </div>
-          <span className="font-mono text-sm font-bold tabular-nums text-black">
+          <span className="font-mono text-sm font-bold tabular-nums text-ink">
             {Math.round((step / 3) * 100)}%
           </span>
         </div>
 
-        <div className="mt-4 h-2 rounded-full bg-white dark:bg-black overflow-hidden">
+        <div className="mt-4 h-2 rounded-full bg-surface overflow-hidden">
           <div
-            className="h-full bg-black dark:bg-white transition-all duration-300"
+            className="h-full bg-primary transition-all duration-300"
             style={{ width: `${(step / 3) * 100}%` }}
           />
         </div>
@@ -523,14 +523,14 @@ export function SalonOnboardingWizard({
                 onClick={() => setStep(meta.id)}
                 className={`p-3 rounded-xl border-[1.5px] text-left flex items-center gap-3 transition-colors cursor-pointer ${
                   active
-                    ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
+                    ? 'border-primary bg-primary text-on-primary'
                     : done
-                    ? 'border-black/50 bg-black/5 text-black dark:text-white'
-                    : 'border-black dark:border-white hover:border-black/40 dark:hover:border-white/40'
+                    ? 'border-line/50 bg-surface-2 text-ink'
+                    : 'border-line hover:border-linestrong/40'
                 }`}
               >
                 {done ? (
-                  <CheckCircle2 className="w-4 h-4 text-black shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-ink shrink-0" />
                 ) : (
                   <Icon className="w-4 h-4 shrink-0" />
                 )}
@@ -584,7 +584,7 @@ export function SalonOnboardingWizard({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black dark:border-white">
+          <div className="pt-4 border-t border-line">
             <label className={LABEL_CLASS}>Types de clientèle accueillis</label>
             <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
               {AUDIENCE_OPTIONS.map((opt) => {
@@ -596,26 +596,26 @@ export function SalonOnboardingWizard({
                     onClick={() => toggleAudience(opt.id)}
                     className={`p-3.5 rounded-xl border-[1.5px] text-left cursor-pointer transition-colors ${
                       selected
-                        ? 'border-black bg-black/10'
-                        : 'border-black dark:border-white hover:border-black/50'
+                        ? 'border-primary bg-surface-2'
+                        : 'border-line hover:border-linestrong/50'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-sm">{opt.label}</span>
-                      {selected && <CheckCircle2 className="w-4 h-4 text-black" />}
+                      {selected && <CheckCircle2 className="w-4 h-4 text-ink" />}
                     </div>
-                    <p className="text-xs text-black dark:text-white mt-0.5">{opt.hint}</p>
+                    <p className="text-xs text-ink mt-0.5">{opt.hint}</p>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black dark:border-white space-y-3">
+          <div className="pt-4 border-t border-line space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <label className={LABEL_CLASS}>Nombre de chaises / postes de coiffage</label>
-                <p className="text-xs text-black">
+                <p className="text-xs text-ink">
                   Personnalisez le nom de chaque chaise affichée sur votre caisse POS.
                 </p>
               </div>
@@ -631,7 +631,7 @@ export function SalonOnboardingWizard({
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
               {seatLabels.map((lbl, idx) => (
                 <div key={idx}>
-                  <label className="text-[11px] font-mono text-black block mb-1">
+                  <label className="text-[11px] font-mono text-ink block mb-1">
                     Poste #{String(idx + 1).padStart(2, '0')}
                   </label>
                   <input
@@ -647,7 +647,7 @@ export function SalonOnboardingWizard({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black dark:border-white flex justify-end">
+          <div className="pt-4 border-t border-line flex justify-end">
             <MotionButton variant="accent" onClick={handleSaveStep1AndNext} disabled={saving}>
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
               Continuer : Catégories &amp; Prestations
@@ -662,20 +662,20 @@ export function SalonOnboardingWizard({
         <ElevatedCard interactive={false} className="p-6 space-y-6">
           <div>
             <h3 className="text-base font-bold">Catégories de prestations</h3>
-            <p className="text-xs text-black dark:text-white mt-0.5">
+            <p className="text-xs text-ink mt-0.5">
               Ajoutez ou retirez les catégories correspondant à vos services (Homme, Dame, Enfant, Soins...).
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {categories.map((cat) => (
                 <span
                   key={cat}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-black border border-black dark:border-white text-xs font-medium"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface border border-line text-xs font-medium"
                 >
                   {cat}
                   <button
                     type="button"
                     onClick={() => handleRemoveCategory(cat)}
-                    className="text-black hover:text-black cursor-pointer"
+                    className="text-ink hover:text-ink cursor-pointer"
                     aria-label={`Supprimer ${cat}`}
                   >
                     <Trash2 className="w-3 h-3" />
@@ -697,7 +697,7 @@ export function SalonOnboardingWizard({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black dark:border-white">
+          <div className="pt-4 border-t border-line">
             <h3 className="text-base font-bold">Ajouter vos premières prestations</h3>
             <form onSubmit={handleAddQuickService} className="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
               <div className="sm:col-span-4">
@@ -755,18 +755,18 @@ export function SalonOnboardingWizard({
 
             <div className="mt-4 space-y-2">
               {estServices.length === 0 ? (
-                <p className="text-xs text-black py-3">
+                <p className="text-xs text-ink py-3">
                   Aucune prestation enregistrée pour le moment. Vous pourrez aussi en ajouter plus tard depuis l’onglet Prestations.
                 </p>
               ) : (
                 estServices.map((s) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-sm"
+                    className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-surface border border-line text-sm"
                   >
                     <div>
                       <span className="font-semibold">{s.name}</span>
-                      <span className="ml-2 text-xs text-black">
+                      <span className="ml-2 text-xs text-ink">
                         {s.category} · {s.durationMin} min
                       </span>
                     </div>
@@ -777,7 +777,7 @@ export function SalonOnboardingWizard({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black dark:border-white flex items-center justify-between gap-3">
+          <div className="pt-4 border-t border-line flex items-center justify-between gap-3">
             <MotionButton variant="secondary" onClick={() => setStep(1)}>
               <ArrowLeft className="w-4 h-4" />
               Précédent
@@ -797,7 +797,7 @@ export function SalonOnboardingWizard({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold">Vendez-vous des produits capillaires ?</h3>
-              <p className="text-xs text-black dark:text-white mt-0.5">
+              <p className="text-xs text-ink mt-0.5">
                 Crèmes, sprays, pommades, huiles, shampoings… Chaque produit soumis est vérifié par le webmaster avant publication.
               </p>
             </div>
@@ -812,7 +812,7 @@ export function SalonOnboardingWizard({
           </div>
 
           {hasProducts && (
-            <form onSubmit={handleSubmitOnboardingProduct} className="space-y-4 pt-2 border-t border-black dark:border-white">
+            <form onSubmit={handleSubmitOnboardingProduct} className="space-y-4 pt-2 border-t border-line">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className={LABEL_CLASS}>Nom du produit</label>
@@ -874,16 +874,16 @@ export function SalonOnboardingWizard({
               </div>
 
               {/* +40% real-time pricing transparency */}
-              <div className="p-4 rounded-xl bg-black/5 border border-black/30 text-xs space-y-1">
-                <p className="font-semibold text-black dark:text-white">
+              <div className="p-4 rounded-xl bg-surface-2 border border-line/30 text-xs space-y-1">
+                <p className="font-semibold text-ink">
                   Tarification boutique (+{livePricing.markupPercent}% plateforme)
                 </p>
-                <div className="flex flex-wrap gap-x-6 gap-y-1 font-mono tabular-nums text-black dark:text-white">
-                  <span>Votre prix salon : <strong className="text-black dark:text-white">{formatXof(livePricing.vendorPriceXof)}</strong></span>
-                  <span>Majoration plateforme (+{livePricing.markupPercent}%) : <strong className="text-black">{formatXof(livePricing.markupXof)}</strong></span>
-                  <span>Prix public affiché : <strong className="text-black">{formatXof(livePricing.publicPriceXof)}</strong></span>
+                <div className="flex flex-wrap gap-x-6 gap-y-1 font-mono tabular-nums text-ink">
+                  <span>Votre prix salon : <strong className="text-ink">{formatXof(livePricing.vendorPriceXof)}</strong></span>
+                  <span>Majoration plateforme (+{livePricing.markupPercent}%) : <strong className="text-ink">{formatXof(livePricing.markupXof)}</strong></span>
+                  <span>Prix public affiché : <strong className="text-ink">{formatXof(livePricing.publicPriceXof)}</strong></span>
                 </div>
-                <p className="text-[11px] text-black pt-1">
+                <p className="text-[11px] text-ink pt-1">
                   La livraison et l’encaissement en espèces auprès du client sont coordonnés par le webmaster.
                 </p>
               </div>
@@ -893,7 +893,7 @@ export function SalonOnboardingWizard({
                 <div className="sm:col-span-8 space-y-2">
                   <label className={LABEL_CLASS}>Photo du produit (PNG/JPG/WEBP ≤ 1,5 Mo ou lien https://)</label>
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-black dark:border-white text-xs font-medium cursor-pointer hover:border-black dark:hover:border-white">
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-line text-xs font-medium cursor-pointer hover:border-linestrong">
                       <Upload className="w-3.5 h-3.5" />
                       Choisir une image
                       <input
@@ -913,14 +913,14 @@ export function SalonOnboardingWizard({
                       className={`${INPUT_CLASS} flex-1 min-w-[200px] py-2 text-xs`}
                     />
                   </div>
-                  {prdFileError && <p className="text-xs text-black">{prdFileError}</p>}
+                  {prdFileError && <p className="text-xs text-ink">{prdFileError}</p>}
                 </div>
                 <div className="sm:col-span-4 flex justify-end">
-                  <div className="w-24 h-24 rounded-xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center">
+                  <div className="w-24 h-24 rounded-xl overflow-hidden border border-line bg-surface flex items-center justify-center">
                     {previewSrc ? (
                       <SafeImage src={previewSrc} alt="Aperçu produit" className="w-full h-full" />
                     ) : (
-                      <span className="text-[10px] text-black text-center px-2">Aperçu image</span>
+                      <span className="text-[10px] text-ink text-center px-2">Aperçu image</span>
                     )}
                   </div>
                 </div>
@@ -933,7 +933,7 @@ export function SalonOnboardingWizard({
 
               {estProducts.length > 0 && (
                 <div className="space-y-2 pt-2">
-                  <p className="text-xs font-semibold text-black dark:text-white">
+                  <p className="text-xs font-semibold text-ink">
                     Produits enregistrés ({estProducts.length})
                   </p>
                   {estProducts.map((p) => {
@@ -941,11 +941,11 @@ export function SalonOnboardingWizard({
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-xs"
+                        className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-surface border border-line text-xs"
                       >
                         <div className="min-w-0">
                           <p className="font-semibold truncate">{p.name}</p>
-                          <p className="text-black">
+                          <p className="text-ink">
                             Statut : {p.moderationStatus === 'pending' ? 'En attente de validation webmaster' : p.moderationStatus}
                           </p>
                         </div>
@@ -960,7 +960,7 @@ export function SalonOnboardingWizard({
             </form>
           )}
 
-          <div className="pt-4 border-t border-black dark:border-white flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-4 border-t border-line flex flex-wrap items-center justify-between gap-3">
             <MotionButton variant="secondary" onClick={() => setStep(2)}>
               <ArrowLeft className="w-4 h-4" />
               Précédent

@@ -377,6 +377,16 @@ describe('File d’attente fusionnée — présents + rendez-vous (RoaDV2 §19)'
     if (!reCancel.ok) expect(reCancel.code).toBe('INVALID_TRANSITION');
   });
 
+  it('client de passage : ticket créé sans nom ni téléphone (numéro seul)', async () => {
+    const anon = await createQueueTicket(db, owner, EST_ID, {});
+    expect(anon.ok).toBe(true);
+    if (!anon.ok) return;
+    expect(anon.ticket.label).toMatch(/^A\d+$/);
+    expect(anon.ticket.customerName).toBe('');
+    expect(anon.ticket.customerPhone).toBe('');
+    expect(anon.ticket.status).toBe('WAITING');
+  });
+
   it('isole les tiers : création, lecture et réglages refusés (404)', async () => {
     const strangerCreate = await createQueueTicket(db, stranger, EST_ID, { customerName: 'Intrus' });
     expect(strangerCreate.ok).toBe(false);

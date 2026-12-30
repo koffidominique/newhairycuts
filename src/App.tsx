@@ -69,6 +69,13 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    // Barre de navigateur / chrome mobile assortie au fond du thème actif
+    try {
+      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+      themeColorMeta?.setAttribute('content', darkMode ? '#190b18' : '#fbf5f8');
+    } catch {
+      // meta absente : ignorer
+    }
     try {
       window.localStorage.setItem('hairycut_theme', darkMode ? 'dark' : 'light');
     } catch {

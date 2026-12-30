@@ -165,3 +165,373 @@ Date de suivi : 2026-12-29 · Branche : `arena/cb3f1527-newhairycuts` · Base : 
 
 ## Variables d'environnement requises
 Voir `.env.example` : `NEON_DATABASE_URL` ou `DATABASE_URL`, `SUPER_ADMIN_PATH`, `SUPER_ADMIN_PASSCODE` (optionnel), `PORT`, `NODE_ENV`.
+
+---
+
+## Design System "Premium Beauty Tech" — refonte globale (MASTER PROMPT)
+
+Nouvelle mission : refonte complète de l'identité visuelle en SaaS Beauty Tech
+premium, **sans toucher aux règles métier**. Palette de marque :
+Aubergine `#5B2A55` · Mauve poudré `#D9A6CF` · Champagne doré `#D6A85F` ·
+Vert sauge profond `#3E7C78`. Le noir/blanc pur précédemment mergé est remplacé
+par une consommation de **tokens sémantiques** ; le thème sombre est conçu
+indépendamment (fonds aubergine très foncés, jamais de noir pur généralisé) ;
+recommandation du prompt : procéder progressivement (P0 → composants → écrans),
+pas de changement massif aveugle.
+
+### P0 — Tokens CSS & thèmes (fondations homogènes) ✅
+
+- **`src/index.css` reconstruit autour de tokens sémantiques `--hc-*`** pour
+  `:root` (clair) et `.dark` (sombre) : canvas / surface / surface-2 /
+  surface-3 (élevée), ink / muted / faint, border / border-strong,
+  primary (+hover/active) / on-primary, secondary, accent, mauve, gold, sage,
+  success/danger/warning/info (+ fonds teintés), focus, night, ombres teintées
+  prune (card / card-hover / btn / modal), palette graphiques
+  (`--hc-chart-*` : revenus aubergine, réservations mauve, ventes champagne,
+  clients sage, annulations rouge).
+  - Clair : fonds chauds légèrement mauves (`#fbf5f8` canvas, `#fff` surface,
+    `#f6ecf2` surface-2), texte prune profond (`#2e1830`), primaire aubergine
+    `#5b2a55` (blanc dessus ≈ 10,4:1).
+  - Sombre : fonds aubergine très foncés (`#190b18` canvas, `#251424` surface),
+    texte clair chaud (`#f7edf4`), primaire éclairci `#8a4b84` pour rester
+    aubergine sur fond sombre (blanc dessus ✓ AA), accent mauve poudré.
+  - États sémantiques vérifiés AA dans les deux thèmes (texte ≥ 4,5:1 sur les
+    fonds associés ; sauge assombri en clair `#2f6b66`, éclairci en sombre
+    `#7fc4bc`).
+  - Mapping Tailwind v4 `@theme inline` : utilitaires sémantiques
+    (`bg-canvas`, `bg-surface`, `text-ink`, `text-muted`, `border-line`,
+    `bg-primary`, `text-on-primary`, `bg-success-bg`, `ring-focus`, …) basculant
+    automatiquement via `.dark`. Alias historiques `vercel-*` repointés sur la
+    marque (aucun composant ne consommait les `--hc-*` en dur : vérifié).
+  - Accessibilité : `:focus-visible` global (anneau 2px token focus),
+    `prefers-reduced-motion` (animations/transitions neutralisées, défilement
+    auto), sélection sur token primaire, `color-scheme` par thème.
+- **Anti-flash thème (`index.html`)** : script inline avant premier rendu qui
+  ajoute `.dark` si `localStorage.hairycut_theme === 'dark'` (même clé que
+  `App.tsx`) et ajuste `theme-color` (`#fbf5f8` clair / `#190b18` sombre).
+  `App.tsx` resynchronise `theme-color` à chaque bascule. Classes body
+  tokenisées (`bg-canvas text-ink selection:bg-primary …`).
+- **`MotionPrimitives`** : `INPUT_CLASS` / `LABEL_CLASS` repointés sur les
+  tokens (`bg-surface`, `text-ink`, `border-line`, `placeholder:text-faint`,
+  `ring-focus/25`) — les boutons restent inchangés jusqu'à la phase composants
+  (P1), où ils seront reconstruits sur les mêmes tokens.
+
+**Cartographie des restes à migrer (P1+) :** les composants métier consomment
+encore majoritairement des classes noir/blanc codées en dur
+(`bg-black`, `text-zinc-*` converties, etc.) qui restent lisibles dans les deux
+thèmes mais ne portent pas encore la marque. Migration progressive par zone :
+boutons & champs partagés (P1), composants partagés (cartes, modales, drawer,
+toasts, segmented), puis portails (public, salon, superadmin), puis graphiques
+Recharts sur tokens `--hc-chart-*` adaptés au thème. Règle : ne plus introduire
+de noir/blanc codé en dur dans les composants métier.
+
+**Vérifications P0 :** `npm run typecheck` ✅ · `npm run build` ✅ (variables
+confirmées dans le CSS généré, clair+sombre) · `npm test` **101/101** ✅ ·
+serveur dev port 3000 : health `tableCount:72`, racine 200, script anti-flash
+et tokens `--hc-primary` clair/sombre servis ✅.
+
+### P0 (suite) — MotionPrimitives : boutons, cartes, modales ✅
+
+`src/components/ui/MotionPrimitives.tsx` ne contient plus **aucune** couleur
+codée en dur (vérifié par grep) — toutes les primitives consomment les tokens P0 :
+
+- **`MotionButton`** reconstruit sur tokens, API inchangée (aucun call-site touché),
+  union étendue avec 3 variantes additives (`outline`, `success`, `warning`) :
+  - `primary` : aubergine plein `bg-primary/text-on-primary`, hover/active tokenisés ;
+  - `accent` : CTA emphase aubergine (tracking large). **Arbitrage** : `accent` est
+    utilisé 58× dans tous les portails comme action principale — le passer en
+    champagne doré casserait la hiérarchie (et le texte blanc dessus serait illisible).
+    Le champagne restera réservé aux accents éditoriaux (hero, badges premium) ;
+  - `secondary` : `bg-surface-2` + `border-line`, survol `surface-3`/`border-strong` ;
+  - `outline` (nouveau) : transparent, bordure forte ;
+  - `danger`/`success`/`warning` : contour sémantique + fond teinté assorti au survol
+    (`danger-bg`/`success-bg`/`warning-bg`) — AA dans les deux thèmes ;
+  - `ghost` : texte `muted` → `ink` au survol, fond `surface-2` ;
+  - focus : anneau `ring-focus` + décalage `ring-offset-canvas` (token) ;
+    désactivé : opacité 50 %, ombre retirée, curseur not-allowed. Motion Framer
+    inchangé (hover/tap discrets, rien si désactivé).
+- **`ElevatedCard`** : déjà tokenisée via `.hc-elevated` (P0) ; rayon harmonisé
+  `rounded-xl` → `rounded-2xl` (cohérent avec les modales).
+- **`ModalDialog`** : voile `bg-night/60` (prune nuit, plus de noir pur) ;
+  en-tête `bg-surface-3/95` + `border-line` ; titre `ink`, sous-titre `muted` ;
+  bouton fermer tokenisé avec anneau focus. Le panneau consommait déjà
+  `.hc-modal-shadow` (tokens P0).
+- **`DrawerSheet`** (famille modales) : voile `bg-night/55`, panneau
+  `bg-surface` + `border-line` + ombre prune, en-tête/titres/fermeture tokenisés.
+- **Cohérence même fichier** : `SegmentedControl` (pastille active `bg-primary`,
+  conteneur `surface-2`/`border-line`), `ToastHost` (icônes `success`/`danger`/`info`
+  tokenisées par nature, texte `ink`), `SafeImage` (repli `bg-surface-2`/`text-faint`
+  au lieu du dégradé noir/blanc).
+
+**Vérifications :** grep résidus noir/blanc dans le fichier = 0 ·
+`npm run typecheck` ✅ · `npm run build` ✅ (utilitaires tokens confirmés dans le
+CSS : `bg-primary`, `border-danger`, `bg-night/60`, `ring-offset-canvas:focus-visible`)
+· `npm test` **101/101** ✅ · aperçu dev port 3000 toujours actif (health OK).
+
+**Restes (phases suivantes, inchangés) :** migration des classes codées en dur des
+composants métier vers les tokens, portail par portail ; graphiques Recharts sur
+`--hc-chart-*` adaptés au thème ; accents champagne éditoriaux (hero/badges).
+
+### P1 — Dashboard salon (`SalonDashboard.tsx`) : tokens + cohérence opérationnelle ✅
+
+Conversion complète du conteneur dashboard (2 594 lignes) vers les tokens P0,
+**à logique métier inchangée** (~200 classes converties, paires d'abord) :
+
+- **Surfaces/texte/bordures** : `bg-white dark:bg-black` → `bg-surface`,
+  `text-black dark:text-white` → `text-ink`, `border-black dark:border-white` →
+  `border-line`, `divide-black dark:divide-white` → `divide-line`, survols de
+  lignes `hover:bg-white/60 dark:hover:bg-black/60` → `hover:bg-surface-2`,
+  en-tête fixe `bg-surface/95`. Les paires inversées (`bg-black text-white
+  dark:bg-white dark:text-black` : navigation active, badge compteur, bascule
+  édition) deviennent `bg-primary text-on-primary` — aubergine dans les deux
+  thèmes, plus d'inversion mécanique. Ombres `rgba(0,0,0,…)` → teinte prune
+  `rgba(46,24,48,…)`. **Résidus vérifiés : 0** (noir/blanc, hex, `dark:` orphelins).
+- **Graphique Recharts** (Performance encaissements) : les 7 expressions
+  `darkMode ? '#000000' : '#FFFFFF'` deviennent des lectures de tokens via un
+  helper `themeVar('--hc-*')` — grille `--hc-border`, axes `--hc-border-strong`
+  + ticks `--hc-muted`, tooltip `--hc-surface`/`--hc-ink`/`--hc-border-strong`,
+  barres `--hc-chart-revenue` (aubergine). Un `MutationObserver` sur la classe
+  `dark` de `<html>` force le re-render au changement de thème pour que le SVG
+  (qui ne résout pas `var()` en attribut) suive le thème actif.
+- **Cohérence boutique (correctif opérationnel)** : le bouton « Livrée » de
+  l'état `ready` sautait l'étape d'expédition pourtant prévue par la machine
+  serveur (`ready → shipped → delivered`, livraison créée OUT_FOR_DELIVERY à
+  l'expédition). Ajout du bouton **« Expédier »** (ready → shipped) avant
+  « Livrée » (shipped → delivered) — gap précédemment consigné, désormais clos.
+  Le chip de statut affiche maintenant des libellés FR (« En attente »,
+  « Confirmée », « En préparation », « Prête », « Expédiée », « Livrée »,
+  « Annulée », « Remboursée ») avec couleur sémantique par état
+  (warning/info/success/accent/danger) — texte toujours présent, jamais
+  couleur seule. Chip « Encaissé » en `text-success`.
+
+**Vérifications :** grep résidus = 0 · `npm run typecheck` ✅ · `npm run build` ✅
+(utilitaires tokens confirmés dans le CSS) · `npm test` **101/101** ✅ ·
+aperçu dev port 3000 actif (health OK).
+
+**Sous-vues salon restantes (même script éprouvé, à appliquer ensuite) :**
+`SalonPosView` (~84 classes), `SalonOnboardingWizard` (~92), `SalonQueueView`
+(~58), `SalonFinanceView` (~46), `SalonCalendarView` (~15) — census des tokens
+noir/blanc. Puis portails public/client/superadmin et graphiques additionnels.
+
+### P1 — SuperAdmin : tokens + cohérence administrative ✅
+
+Même méthode éprouvée (paires d'abord, logique inchangée) sur les 4 surfaces
+d'administration — `SuperadminPortal` (1 452 l.), `SuperadminCmsPanel` (943 l.),
+`SalonApplicationsPanel` (620 l.), `SuperadminAuthGate` (180 l.) :
+
+- **Conversion tokens complète** (~250 classes) : surfaces/texte/bordures/divide
+  sur `surface`/`ink`/`line`/`divide-line`, en-tête fixe `bg-surface/95`,
+  tuiles d'icônes statistiques `bg-black/10` → `bg-surface-2`, sélections et
+  panneaux `dark:bg-black/40` → `bg-surface`, survols `surface-2`/`linestrong`.
+  Navigation active (sidebar + onglets mobiles) en `bg-primary text-on-primary`.
+  **Résidus vérifiés : 0** (noir/blanc, hex, `dark:` orphelins) sur les 4 fichiers.
+- **Badges de statut des candidatures salon** (`STATUS_BADGE_CLASSES`) : les 7
+  statuts partageaient la même classe noir/blanc — désormais sémantiques par
+  état, fond teinté + texte assorti (paires AA des tokens P0) : DRAFT neutre
+  (`surface-2`/`muted`), PENDING_REVIEW + INFORMATION_REQUESTED warning,
+  UNDER_REVIEW info, APPROVED success, REJECTED danger, SUSPENDED danger sur
+  fond neutre. Le libellé texte reste présent (jamais couleur seule).
+- **Badges compteurs champagne** : les pastilles de comptage (candidatures en
+  attente) deviennent `bg-gold text-night` dans le SuperAdmin — et, par
+  cohérence, dans le dashboard salon (même motif). Lisibles sur l'onglet actif
+  aubergine comme au repos, dans les deux thèmes : c'est l'accent éditorial
+  champagne, utilisé à sa juste dose.
+- **Timeline des candidatures** : le point et le trait vertical (issus d'une
+  paire héritée) repointés sur `bg-primary` / `bg-line` — visibles dans les
+  deux thèmes (l'ancien `bg-surface` résiduel était invisible en clair).
+
+**Vérifications :** grep résidus = 0 sur les 4 fichiers · `npm run typecheck` ✅ ·
+`npm run build` ✅ (`bg-warning-bg` etc. confirmés dans le CSS) · `npm test`
+**101/101** ✅ · aperçu dev port 3000 actif (health OK).
+
+**Restes P1 :** sous-vues salon (Pos, Wizard, Queue, Finance, Calendar —
+census déjà fait), puis portails public/client et modales d'authentification.
+
+### P1 — Sous-vues salon (Pos, Wizard, File d'attente, Finance, Calendrier) ✅
+
+Les 5 sous-vues du dashboard salon converties aux tokens (même méthode +
+filet regex `dark:` précocce absorbant les variantes alpha) — **résidus : 0**
+sur les 5 fichiers, logique inchangée :
+
+- **`SalonPosView`** : `SEAT_STATUS_META` — les 5 états de siège partageaient
+  la même classe noir/blanc ; désormais sémantiques (Libre=`success`,
+  Occupé=`ink`, En attente=`warning`, En cours=`info`, Nettoyage=`muted`,
+  libellé toujours présent). Anneau de sélection `ring-black` → `ring-focus`.
+- **`SalonOnboardingWizard`** : barre de progression en `bg-primary`, étape
+  active du stepper en aubergine plein (`border-primary bg-primary
+  text-on-primary`), option d'audience sélectionnée bordée `primary` sur
+  `surface-2`.
+- **`SalonQueueView`** : l'écran TV plein écran (mode affichage file) —
+  toujours sombre par conception — passe du noir pur au **prune nuit**
+  (`bg-night` + `text-on-primary` et déclinaisons /60 /70) : lisible sur TV
+  quel que soit le thème du dashboard, sans casser le contraste. Badge de
+  la voie active en `primary`. Cartes d'appel sur l'écran TV en `surface`.
+- **`SalonFinanceView`** : thésaurus `surface`/`ink`/`line`/`divide-line`,
+  survols de lignes `surface-2` (aucune couleur de statut codée : les états
+  passent par les données/libellés).
+- **`SalonCalendarView`** : conversion texte/bordures (aucun fond codé :
+  les blocs RDV héritent des cartes tokenisées).
+
+**Vérifications :** grep résidus = 0 (5 fichiers) · `npm run typecheck` ✅ ·
+`npm run build` ✅ (`.bg-night`, `text-on-primary/70`, `bg-gold` confirmés
+dans le CSS généré) · `npm test` **101/101** ✅ · aperçu dev port 3000 actif.
+
+**Portails restants (census fait, script prêt) :** `PublicPortal`
+(1 937 l., ~355 tokens), `CustomerPortal` (450 l., ~55), `QueueWidget`
+(359 l., ~20) — conversion token + accents éditoriaux champagne sur le hero.
+
+### P1 — Portail public (`PublicPortal`) : identité commerciale ✅
+
+Conversion tokens complète (1 937 l., ~355 classes) + accents éditoriaux
+champagne mesurés — **résidus : 0**, logique inchangée :
+
+- **Socle** : en-tête fixe `bg-surface/95` + `border-line` (ombre sombre
+  `dark:shadow` retirée : la bordure suffit dans les deux thèmes), barre
+  d'annonce et onglets actifs en aubergine `primary`, bascules d'aperçu
+  bordées `primary`, sections/cartes/pied de page en `surface`/`ink`/`line`.
+- **Hero** : l'eyebrow CMS devient une **pastille champagne**
+  (`bg-gold/15`, bordure `gold/40`, texte `ink`) — l'accent doré en touche
+  éditoriale, AA dans les deux thèmes. Overlay photo en dégradé **prune nuit**
+  (`from-night/80 via-night/25`), captions en `on-primary/80`.
+- **Panneau « ambition Côte d'Ivoire »** : le script avait produit un hybride
+  incohérent (`bg-black dark:bg-primary` + enfants `text-ink`, de plus écrasé
+  par `.hc-elevated` non-layered). Refonte propre : nouvelle classe
+  **`.hc-night-panel`** (index.css, déclarée après `.hc-elevated` pour
+  l'emporter à spécificité égale) — panneau prune nuit toujours sombre,
+  eyebrow **or**, corps en `on-primary/80`, bouton accent aubergine visible
+  sur le fond nuit, bouton secondaire translucide `on-primary` conservé.
+  Leçon consignée : les utilitaires layered ne battent jamais `.hc-elevated`.
+
+### P2 — Client, onboarding et formulaires : expérience uniforme ✅
+
+- **`CustomerPortal`** converti aux tokens (en-tête, cartes, listes de
+  réservations/commandes) — résidus 0.
+- **`QueueWidget`** (tableau public de la file) converti ; la pastille du
+  numéro du client en `primary`.
+- **Modales d'identité** (`SalonSignupModal`, `UserAccountModal`) converties
+  aux tokens (panneaux `dark:bg-black/40` → `surface`, sélections `surface-2`).
+- **Formulaires** : audit d'uniformité — tous les champs texte des parcours
+  (wizard d'onboarding, inscription salon, compte client, portail client,
+  recherche publique) consomment déjà `INPUT_CLASS`/`LABEL_CLASS` partagés
+  (tokenisés en P0 : fond surface, anneau focus, placeholder faint) ; les
+  <input> hors classe partagée sont les natifs file/checkbox, inchangés à
+  dessein. L'expérience de saisie est donc homogène sur toute l'app.
+
+**Vérifications (P1 public + P2) :** grep résidus = 0 (5 fichiers) ·
+`npm run typecheck` ✅ · `npm run build` ✅ (`.hc-night-panel`, `bg-gold/15`,
+`from-night/80` confirmés dans le CSS) · `npm test` **101/101** ✅ ·
+aperçu dev port 3000 actif (health OK).
+
+**Reste du design system :** graphiques additionnels éventuels (SuperAdmin
+n'a pas de Recharts — vérifié), accents éditoriaux champagne par zone
+(à doser au cas par cas), micro-interactions/états boutons déjà couverts par
+MotionPrimitives. Le socle tokens est consommé par **tous les portails**
+(public, client, salon complet, superadmin, auth).
+
+### P2 — Graphiques et tableaux : lisibilité des données ✅
+
+Census : un seul graphique Recharts dans toute l'app (dashboard salon,
+déjà tokenisé en P1) et 6 tableaux `<thead>` au total (Dashboard ×3,
+Finance ×2, SuperAdmin ×1) — aucun SVG fait main.
+
+- **Graphique « Performance encaissements »** : curseur de survol teinté
+  `surface-2` sous le tooltip ; axe Y en **format compact XOF**
+  (1,5M / 45k) pour éviter les libellés longs en millions de FCFA, largeur
+  d'axe réservée. Barres `--hc-chart-revenue`, grille/axes/tooltip déjà sur
+  tokens (P1) — la palette `--hc-chart-*` reste prête pour de futures séries.
+- **En-têtes de tableaux (×6, motif identique)** : bande teintée
+  `bg-surface-2` (distinction corps/en-tête restaurée), libellés
+  `text-muted` en capitales `uppercase tracking-wide` semibold — hiérarchie
+  immédiatement lisible, contrastes AA vérifiés sur les fonds tokenisés.
+  Séparateurs `divide-line` et survols de lignes `surface-2` inchangés (P1).
+- **Montants** : `tabular-nums` explicite sur les prix des cartes produits et
+  de la modale produit (dashboard) ; les cellules déjà en `font-mono
+  tabular-nums text-right` et les KPI SuperAdmin étaient déjà conformes.
+- **Écarts de clôture (Finance)** : le ternaire dégénéré (`text-ink` des deux
+  côtés, héritage noir/blanc) devient sémantique — écart nul en `text-success`,
+  écart non nul en `text-danger` + `tabular-nums` (le libellé « Écart » reste
+  présent : jamais la couleur seule).
+
+**Vérifications :** 6/6 theads au nouveau motif · aucun résidu noir/blanc ·
+`npm run typecheck` ✅ · `npm run build` ✅ · `npm test` **101/101** ✅ ·
+aperçu dev port 3000 actif (health OK).
+
+**État du design system :** P0 tokens/thèmes → primitives → salon complet →
+SuperAdmin → public/client → données. Couverture complète de l'app ;
+restent optionnels : séries de graphiques additionnelles (tokens prêts),
+affinages éditoriaux au cas par cas, et la proposition en PR de la branche.
+
+### P3 — Mobile, accessibilité et finitions : qualité de production ✅
+
+Audit puis correctifs ciblés (aucun changement visuel hors cibles tactiles) :
+
+- **Dialogues clavier/lecteur d'écran** (`MotionPrimitives`) : nouveau hook
+  `useDialogA11y` partagé par `ModalDialog` et `DrawerSheet` — **Échap pour
+  fermer**, focus initial déplacé dans le panneau à l'ouverture
+  (`tabIndex={-1}`, anneau supprimé au focus programmatique), **restauration
+  du focus** sur l'élément précédent à la fermeture. S'applique à toutes les
+  modales de l'app d'un coup (primitive partagée).
+- **Cibles tactiles** : boutons fermer des dialogues portés à 36 px minimum
+  (`p-2.5 min-h-9 min-w-9`), fermeture des toasts dotée d'une zone de touche
+  (`p-2`). Les `MotionButton` sm/md/lg (36/44/50 px) et les bascules icônes
+  étaient déjà conformes.
+- **Tableaux mobile** : les 6 tableaux avaient déjà leur wrapper
+  `overflow-x-auto` ; ajout de `min-w-[640px]` pour un défilement horizontal
+  propre sur petit écran plutôt que des colonnes écrasées (les montants ne
+  se coupent plus en deux).
+- **Labels ARIA** : audit automatisé des boutons icône-seule sur 12 fichiers
+  (faux positifs écartés : textes en expressions). Ajouts : cloche de
+  notifications du dashboard, bascules de thème SuperAdmin et portail client
+  — libellé uniformisé « Changer de thème » partout. Les autres boutons
+  icônes portaient déjà leur `aria-label` (menu, suppression, fermetures…).
+
+**Déjà en place (vérifié, rien à changer)** : `lang="fr"`, viewport, meta
+description/OG, icônes PWA, `theme-color` dynamique ; focus visible global
+depuis P0 (anneau token) ; `prefers-reduced-motion` neutralisant animations
+et transitions ; états jamais par couleur seule (libellés présents sur
+statuts boutique, sièges, candidatures, écarts) ; paires de contraste des
+tokens vérifiées AA en P0, y compris les nouveaux usages (or sur nuit,
+pastille champagne du hero, en-têtes de tableaux).
+
+**Vérifications :** `npm run typecheck` ✅ · `npm run build` ✅ ·
+`npm test` **101/101** ✅ · aperçu dev port 3000 actif (health OK) ·
+aucun résidu noir/blanc sur les fichiers touchés.
+
+---
+
+## Design System « Premium Beauty Tech » — bilan
+
+P0 tokens/thèmes → primitives (boutons, cartes, modales) → dashboard salon
+(+ correctif flux boutique « Expédier ») → sous-vues salon → SuperAdmin
+(badges de candidatures sémantiques, compteurs champagne) → portail public
+(identité éditoriale champagne, panneau nuit) → client & formulaires →
+graphiques/tableaux → mobile/accessibilité. **Toute l'application consomme
+les tokens sémantiques `--hc-*`** ; plus aucune couleur codée en dur dans les
+composants (grep résidus = 0 sur tout `src/components`). La branche est
+prête pour une PR de relecture vers `main`.
+
+### File d'attente — cliente de passage anonyme (numéro seul) ✅
+
+Ajustement métier demandé : une cliente de passage au salon est enregistrée
+**sans nom ni téléphone** — seul le numéro de ticket (voie A) lui est
+attribué. Nom, téléphone et informations complètes restent réservés aux
+clientes ayant réservé en ligne (voie B annoncée en ligne, voie R rendez-vous).
+
+- **Serveur** (`server/queue.ts`, `server.ts`) : `validateCreateInput` prend
+  désormais un paramètre `requireName` — la source est déterminée avant
+  validation dans `createQueueTicket` : `walkin` → identité optionnelle
+  (numéro seul), `online`/`booking` → nom requis comme avant. Le schéma Zod
+  salon rend `customerName` optionnel ; le schéma public (prise de numéro en
+  ligne : nom + téléphone pour le suivi et l'annulation par téléphone) est
+  inchangé. Aucune migration : les colonnes acceptent déjà la chaîne vide
+  par défaut — les tickets de passage sont stockés avec nom/téléphone vides.
+- **Salon — file d'attente** (`SalonQueueView`) : le formulaire « Nouveau
+  client sur place » ne demande plus ni nom ni téléphone (prestation,
+  coiffeur souhaité, VIP et note conservés) ; une aide contextuelle explique
+  la règle. Les listes et messages d'appel affichent « Client de passage »
+  quand aucun nom n'est enregistré (helper `ticketName`), le numéro restant
+  l'identifiant principal.
+- **Vérifications** : nouveau test d'intégration « ticket créé sans nom ni
+  téléphone » dans `tests/tenantQueue.test.ts` (8/8) · suite complète
+  **102/102** ✅ · `npm run typecheck` ✅ · `npm run build` ✅ · aperçu dev
+  port 3000 actif (health OK).

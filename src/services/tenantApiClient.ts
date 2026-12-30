@@ -1103,7 +1103,7 @@ export async function createQueueTicketViaApi(
   establishmentId: string,
   input: {
     source?: 'walkin' | 'booking';
-    customerName: string;
+    customerName?: string;
     customerPhone?: string;
     serviceId?: string;
     serviceName?: string;

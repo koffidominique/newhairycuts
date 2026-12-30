@@ -494,7 +494,7 @@ const chatStatusSchema = z.object({
 
 const createQueueTicketSchema = z.object({
   source: z.enum(['walkin', 'booking']).optional(),
-  customerName: z.string().trim().min(2).max(120),
+  customerName: z.string().trim().min(2).max(120).optional(),
   customerPhone: z.string().trim().max(40).optional(),
   serviceId: z.string().trim().max(120).optional(),
   serviceName: z.string().trim().max(120).optional(),
