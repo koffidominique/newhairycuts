@@ -108,3 +108,45 @@ export function computeOperatorPerformance(
   }
   return [...byKey.values()].sort((a, b) => b.collectedXof - a.collectedXof);
 }
+
+/**
+ * Lignes du rapport réseau consolidé téléchargeable (CSV, point-virgule et
+ * BOM gérés par `exportRowsToCsv`) : une ligne par établissement (même tri
+ * que l'écran) + une ligne TOTAL. Pur, testable indépendamment de l'UI.
+ */
+export function buildNetworkReportRows(stats: NetworkStats): {
+  headers: string[];
+  rows: (string | number)[][];
+} {
+  const headers = [
+    'Établissement',
+    'Commune',
+    'Statut',
+    'Tickets soldés',
+    'Encaissé (XOF)',
+    'Rendez-vous',
+    'Équipe active',
+    'Produits',
+  ];
+  const rows: (string | number)[][] = stats.rows.map((row) => [
+    row.name,
+    row.commune,
+    row.published ? 'Publié' : 'Brouillon',
+    row.paidTickets,
+    row.collectedXof,
+    row.bookings,
+    row.activeStaff,
+    row.products,
+  ]);
+  rows.push([
+    'TOTAL',
+    '',
+    '',
+    stats.totals.paidTickets,
+    stats.totals.collectedXof,
+    stats.totals.bookings,
+    stats.totals.activeStaff,
+    stats.totals.products,
+  ]);
+  return { headers, rows };
+}

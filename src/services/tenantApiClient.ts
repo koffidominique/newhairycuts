@@ -679,6 +679,15 @@ export async function fetchOrganizationEntitlements(
   return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/entitlements`, token);
 }
 
+export type ManagerInvitationEmailStatus = 'pending' | 'sent' | 'failed' | 'not_configured';
+
+export interface ManagerInvitationEmailOutcome {
+  status: ManagerInvitationEmailStatus;
+  provider: string;
+  providerMessageId: string | null;
+  error: string | null;
+}
+
 export interface ManagerInvitationDto {
   id: string;
   organizationId: string;
@@ -689,6 +698,11 @@ export interface ManagerInvitationDto {
   expiresAt: string;
   createdAt: string;
   acceptedAt: string | null;
+  /** `sent` uniquement si le prestataire e-mail a accepté le message. */
+  emailStatus?: ManagerInvitationEmailStatus;
+  emailProvider?: string;
+  emailSentAt?: string | null;
+  emailAttempts?: number;
 }
 
 export interface ManagerInvitationPreviewDto {
@@ -718,7 +732,7 @@ export async function createManagerInvitation(
   token: string,
   organizationId: string,
   input: { establishmentId: string; email: string; customPermissions?: string[] }
-): Promise<{ invitation: ManagerInvitationDto; token: string }> {
+): Promise<{ invitation: ManagerInvitationDto; token: string; email: ManagerInvitationEmailOutcome }> {
   return apiSend('POST', `/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations`, token, input);
 }
 
@@ -727,6 +741,19 @@ export async function listManagerInvitations(
   organizationId: string
 ): Promise<{ invitations: ManagerInvitationDto[] }> {
   return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations`, token);
+}
+
+export async function resendManagerInvitation(
+  token: string,
+  organizationId: string,
+  invitationId: string
+): Promise<{ invitation: ManagerInvitationDto; token: string; email: ManagerInvitationEmailOutcome }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations/${encodeURIComponent(invitationId)}/resend`,
+    token,
+    {}
+  );
 }
 
 export async function revokeManagerInvitation(

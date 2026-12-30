@@ -100,6 +100,7 @@ import {
   acceptManagerInvitationAsUserOnServer,
   acceptManagerInvitationOnServer,
   createManagerInvitationOnServer,
+  resendManagerInvitationOnServer,
   listManagerInvitationsOnServer,
   listOrganizationManagersOnServer,
   previewManagerInvitationOnServer,
@@ -1786,6 +1787,16 @@ async function createApp(): Promise<express.Express> {
     }
   });
 
+  // URL publique de base pour les liens d'invitation e-mail : variable
+  // APP_PUBLIC_URL prioritaire, sinon en-têtes forwarded/host de la requête.
+  const resolvePublicBaseUrl = (req: { get(name: string): string | undefined; protocol: string }): string => {
+    const configured = (process.env.APP_PUBLIC_URL ?? process.env.PUBLIC_APP_URL ?? '').trim().replace(/\/+$/, '');
+    if (configured) return configured;
+    const proto = (req.get('x-forwarded-proto') ?? req.protocol ?? 'https').split(',')[0].trim();
+    const host = (req.get('x-forwarded-host') ?? req.get('host') ?? '').split(',')[0].trim();
+    return host ? `${proto}://${host}` : '';
+  };
+
   // --- Invitations & comptes Gérants (Phase 3) ---
   // Création d'invitation : réservée au Propriétaire ; le jeton en clair
   // n'est retourné qu'ici (aucun e-mail simulé sans prestataire configuré).
@@ -1800,7 +1811,9 @@ async function createApp(): Promise<express.Express> {
       return;
     }
     try {
-      const result = await createManagerInvitationOnServer(db, req.params.id, toTenantActor(auth), parsed.data);
+      const result = await createManagerInvitationOnServer(db, req.params.id, toTenantActor(auth), parsed.data, {
+        publicBaseUrl: resolvePublicBaseUrl(req),
+      });
       sendTenantResult(res, result, 201);
     } catch (err) {
       console.error('[api/v1/organizations/:id/manager-invitations POST] error:', err instanceof Error ? err.message : 'unknown');
@@ -1832,6 +1845,24 @@ async function createApp(): Promise<express.Express> {
       sendTenantResult(res, result);
     } catch (err) {
       console.error('[api/v1/organizations/:id/manager-invitations/:invitationId/revoke POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // Renvoi d'une invitation en attente : révoque l'ancienne, émet un nouveau
+  // jeton et relance l'envoi e-mail (si un prestataire est configuré).
+  app.post('/api/v1/organizations/:id/manager-invitations/:invitationId/resend', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await resendManagerInvitationOnServer(db, req.params.id, req.params.invitationId, toTenantActor(auth), {
+        publicBaseUrl: resolvePublicBaseUrl(req),
+      });
+      sendTenantResult(res, result, 201);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/manager-invitations/:invitationId/resend POST] error:', err instanceof Error ? err.message : 'unknown');
       res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
     }
   });
