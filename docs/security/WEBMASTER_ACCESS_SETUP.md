@@ -8,7 +8,7 @@ Dans **Project → Settings → Environment Variables**, ajoutez les variables s
 - `SUPER_ADMIN_EMAIL` : `admin@haircuts.com`.
 - `SUPER_ADMIN_INITIAL_PASSWORD` : le mot de passe provisoire choisi par le propriétaire. Saisissez-le directement dans le champ secret de Vercel, jamais dans un fichier versionné.
 
-La valeur `SUPER_ADMIN_INITIAL_PASSWORD` sert uniquement au provisionnement initial. Lors du premier appel au statut d’authentification, le serveur crée le compte si aucun compte n’existe et enregistre uniquement un hash scrypt. Le conflit d’insertion ne remplace jamais un mot de passe déjà enregistré. Après le premier déploiement réussi et la vérification du compte, retirez cette variable de Vercel.
+La valeur `SUPER_ADMIN_INITIAL_PASSWORD` sert au provisionnement initial du compte. Lors du premier appel au statut d’authentification, le serveur crée le compte ou applique une seule fois ce mot de passe à un compte historique qui n’a pas encore le marqueur de provisionnement. Il enregistre uniquement un hash scrypt et écrit un marqueur persistant empêchant toute réinitialisation ultérieure au redémarrage. Après le premier déploiement réussi et la vérification du compte, retirez cette variable de Vercel.
 
 Une ancienne variable `SUPER_ADMIN_PASSCODE` reste acceptée temporairement comme solution de compatibilité pour amorcer le hash, mais elle ne constitue plus un mode de connexion distinct.
 
