@@ -10,7 +10,7 @@ import { BrandLogo } from '../shared/BrandLogo';
 
 interface SuperadminAuthGateProps {
   token: string | null;
-  onAuthenticated: (token: string, email: string) => void;
+  onAuthenticated: (token: string, email: string, nextAdminPath?: string) => void;
   onBack: () => void;
 }
 
@@ -60,7 +60,7 @@ export function SuperadminAuthGate({
         return;
       }
       setPassword('');
-      onAuthenticated(result.token, result.email);
+      onAuthenticated(result.token, result.email, result.nextAdminPath);
     } finally {
       setSubmitting(false);
     }

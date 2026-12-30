@@ -9,7 +9,6 @@
 import fs from 'fs';
 import path from 'path';
 import pg from 'pg';
-import { PGlite } from '@electric-sql/pglite';
 
 const { Pool } = pg;
 
@@ -114,9 +113,20 @@ export function createPgDatabase(connectionString: string): Database {
 
 /** Adaptateur PostgreSQL embarqué (développement hors ligne / tests). */
 export async function createPgliteDatabase(dataDir?: string): Promise<Database> {
-  let pgInstance: PGlite;
+  // Import dynamique : PGlite est un outil de développement uniquement. Les
+  // installations de production (`npm ci --omit=dev`) et les fonctions
+  // serverless ne le contiennent pas — et la base externe (Neon/Supabase)
+  // ne l'utilise jamais.
+  // Valider d'abord le répertoire de données (fs uniquement) AVANT de
+  // charger PGlite : sur un système de fichiers en lecture seule (fonction
+  // serverless sans base externe), l'échec est immédiat et l'appelant
+  // bascule en mode dégradé — jamais de chargement WASM inutile.
   if (dataDir) {
     fs.mkdirSync(path.dirname(dataDir), { recursive: true });
+  }
+  const { PGlite } = await import('@electric-sql/pglite');
+  let pgInstance: InstanceType<typeof PGlite>;
+  if (dataDir) {
     pgInstance = new PGlite(dataDir);
   } else {
     pgInstance = new PGlite();

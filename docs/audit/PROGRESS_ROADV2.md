@@ -535,3 +535,111 @@ clientes ayant réservé en ligne (voie B annoncée en ligne, voie R rendez-vous
   téléphone » dans `tests/tenantQueue.test.ts` (8/8) · suite complète
   **102/102** ✅ · `npm run typecheck` ✅ · `npm run build` ✅ · aperçu dev
   port 3000 actif (health OK).
+
+### Connexion Neon — préparation production ✅
+
+Le chemin Neon était déjà complet dans le code (`NEON_DATABASE_URL`/`DATABASE_URL`
+→ pool `pg` SSL, migrations 001-009 automatiques et idempotentes au démarrage,
+RLS forcée + contexte tenant par `set_config` transactionnel, aucun rôle
+applicatif requis). Durcissement au démarrage : si une base externe est
+**configurée mais injoignable**, le serveur s'arrête immédiatement (code 1)
+avec un message de diagnostic explicite, au lieu de démarrer en mode dégradé
+silencieux qui masquerait une erreur de configuration. Le mode local PGlite
+(sans variable) est inchangé. Guide opérateur complet :
+`docs/deployment/NEON.md` (endpoint poolé vs direct, rôle `neondb_owner` sans
+BYPASSRLS, définition de la variable en Vercel ou `.env` local, vérification
+via `/api/health` → `neonConfigured:true`). `.env` est déjà ignoré par Git.
+
+Vérifications : boot avec URL invalide → arrêt immédiat code 1 + message clair
+(testé) ; boot local sans variable → health `tableCount:72` ;
+`npm run typecheck` ✅ · `npm run build` ✅ · `npm test` **102/102** ✅.
+La variable elle-même se définit côté hébergeur (Vercel) ou en `.env` local —
+aucun secret ne transite par le dépôt ni par le chat.
+
+## Rotation automatique du chemin privé Webmaster (implémentée)
+
+- Premier démarrage sans `SUPER_ADMIN_PATH` : un chemin aléatoire `/wm-…`
+  (32 octets CSPRNG) est généré, son **hash SHA-256** est stocké en base
+  (`private_admin_route`), et le clair est affiché **une seule fois** dans
+  les logs serveur.
+- **Chaque connexion Webmaster réussie régénère automatiquement** le
+  chemin : l'ancien cesse de fonctionner immédiatement, le nouveau est
+  renvoyé dans la réponse de connexion et affiché une seule fois dans le
+  portail (bouton « J'ai noté ce chemin »). Aucune action manuelle.
+- `POST /api/auth/verify-route` compare le hash stocké (temps constant) ;
+  si `SUPER_ADMIN_PATH` est défini, il prime et la rotation est désactivée.
+- Audit : `ADMIN_ROUTE_ROTATED` journalisé sans jamais écrire le chemin.
+- Vérifié : typecheck, tests 106/106 (dont 2 nouveaux sur la génération,
+  la rotation et la priorité env), build, smoke bout-en-bout 7/7.
+
+## Phase 2 roadmap — exécution production (2026-12-30)
+
+- Serveur compilé en JS : `build:server` (esbuild, bundle ESM unique,
+  externes `pg`/`vite`/`@electric-sql/pglite`, banner `createRequire`)
+  → `dist-server/server.js` ; `npm start` = `node dist-server/server.js`.
+- Refactor `server.ts` : `createApp()` exporté (throw sur base externe
+  injoignable → exit 1 en long-running, 500 propre en serverless) ;
+  écoute HTTP seulement en exécution directe ; Vite chargé paresseusement ;
+  PGlite en import dynamique (jamais requis en production).
+- Production : sert `dist/` (layouts source et bundle), fallback SPA hors
+  `/api/*`, 404 JSON sur `/api/*` inconnu, en-têtes de sécurité Express
+  (`nosniff`, `DENY`, `Referrer-Policy`, sans `x-powered-by`).
+- `esbuild` en dépendances (`^0.28`, peerOptional de vite 8) : `npm ci`
+  strict fonctionne ; `package-lock.json` désormais suivi ; `engines`
+  Node 22.x + `.nvmrc`.
+- Voie Vercel serverless : `api/index.ts` + rewrite `/api/*` +
+  `includeFiles` migrations dans `vercel.json` (variables dans le
+  dashboard Vercel, scope Production).
+- Vérifié : typecheck, tests 106/106, build complet, smokes bundle
+  compilé / dev tsx+Vite / handler serverless / boot après
+  `npm ci --omit=dev` — tous verts. Reste Phase 2 côté hébergeur :
+  domaine + HTTPS.
+
+## Déploiement Vercel initial (2026-12-30)
+
+- Projet Vercel `newhairycuts` créé et déployé en production depuis la
+  branche de travail (commit `37bb433`) : **https://newhairycuts.vercel.app**
+  — frontend servi, fonction `/api/*` répondante (`/api/health` 200,
+  mode dégradé `connected:false` tant que `NEON_DATABASE_URL` n'est pas
+  renseignée).
+- Cause racine d'un premier échec `/api/*` : le builder Vercel transpile
+  les sources fichier par fichier, et le loader ESM refuse les imports
+  relatifs sans extension présents dans le graphe serveur (ex.
+  `seedData` → `utils/format`), invisibles sous tsx/esbuild. Correctif :
+  `api/index.ts` charge le **bundle compilé** `dist-server/server.js`.
+- Correctif associé : `createPgliteDatabase` valide le répertoire de
+  données (mkdir) **avant** de charger le WASM PGlite (échec immédiat sur
+  FS lecture-seule serverless → dégradé rapide).
+- Migrations SQL : résolution multi-candidats du répertoire.
+- Reste (Phase 3, côté utilisateur) : créer la base Neon, coller
+  `NEON_DATABASE_URL` (Production) dans Vercel, redéployer, vérifier
+  `neonConfigured:true` ; puis Phase 4 (secrets Webmaster). Fusion de la
+  branche dans `main` recommandée avant nouveaux pushes (branche de
+  production Vercel = `main`).
+
+## Piège NODE_ENV=production au build Vercel (2026-12-30)
+
+- Un redéploiement Vercel a échoué : `npm ci` n'a installé que 207 paquets
+  (production seule) au lieu de 546 → `vite-plugin-pwa` introuvable → build
+  KO. Cause : `NODE_ENV=production` présent dans les variables du projet →
+  npm omet les devDependencies. La production en ligne n'a jamais été
+  affectée (l'alias reste sur le dernier déploiement réussi).
+- Correctif pérenne : `.npmrc` avec `include=dev` (les devDependencies sont
+  nécessaires au build, partout). Vérifié : `NODE_ENV=production npm ci`
+  installe à nouveau les 546 paquets.
+- Recommandation : ne pas définir `NODE_ENV` sur Vercel (géré par la
+  plateforme) ; c'est sans risque désormais grâce au `.npmrc`.
+
+## Vérification déploiement Vercel (2026-12-30)
+
+- Production `https://newhairycuts.vercel.app` sur le commit `872bd7f`
+  (déploiement `dpl_FnRnj...`, alias production réassigné).
+- `/api/health` → `{"ok":true,"neonConfigured":true,"connected":true,
+  "schema":"hairycut_app","tableCount":75,"hasState":true}` : la base Neon
+  est branchée, les migrations 001–009 + tables d'auth appliquées.
+- `/api/auth/status` → `{"neonAvailable":true,"configured":true,
+  "envOverride":false,"authenticated":false}` : compte Webmaster
+  provisionné, mode rotation automatique actif (`SUPER_ADMIN_PATH` non
+  défini). Reste côté utilisateur : première connexion au chemin généré
+  (logs de la fonction), changement du mot de passe, retrait de
+  `SUPER_ADMIN_INITIAL_PASSWORD`, et retrait optionnel de `NODE_ENV`.

@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   CheckCircle2,
+  Copy,
   XCircle,
   Database,
   RefreshCw,
@@ -80,6 +81,8 @@ export function SuperadminPortal({
   adminEmail,
   onLogout,
   onRefreshDb,
+  newAdminPath,
+  onConsumeNewAdminPath,
 }: {
   db: HairyCutDatabase;
   onUpdateDb: (next: HairyCutDatabase) => void;
@@ -91,6 +94,8 @@ export function SuperadminPortal({
   adminEmail?: string;
   onLogout?: () => void;
   onRefreshDb?: () => void | Promise<void>;
+  newAdminPath?: string | null;
+  onConsumeNewAdminPath?: () => void;
 }) {
   const [section, setSection] = useState<AdminNavSection>('overview');
   const [pendingApplicationsCount, setPendingApplicationsCount] = useState(0);
@@ -168,6 +173,7 @@ export function SuperadminPortal({
   const [currentAdminPassword, setCurrentAdminPassword] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
+  const [adminPathCopiedFor, setAdminPathCopiedFor] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
@@ -1357,6 +1363,40 @@ export function SuperadminPortal({
                       </p>
                     </div>
                   </div>
+                  {newAdminPath && (
+                    <div className="rounded-xl border-[1.5px] border-gold bg-gold/10 p-4 space-y-2.5">
+                      <p className="text-sm font-bold text-ink">Nouveau chemin d’accès privé</p>
+                      <p className="text-xs text-muted">
+                        Généré automatiquement à cette connexion : l’ancien chemin ne fonctionne plus.
+                        Notez ce nouveau chemin dans votre gestionnaire de mots de passe — un autre sera
+                        généré automatiquement à votre prochaine connexion.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="flex-1 min-w-0 break-all rounded-lg bg-surface border border-gold/50 px-3 py-2 text-xs font-mono text-ink">
+                          {newAdminPath}
+                        </code>
+                        <MotionButton
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(newAdminPath).then(() => setAdminPathCopiedFor(newAdminPath)).catch(() => undefined);
+                          }}
+                        >
+                          {adminPathCopiedFor === newAdminPath ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                          {adminPathCopiedFor === newAdminPath ? 'Copié' : 'Copier'}
+                        </MotionButton>
+                      </div>
+                      <MotionButton
+                        type="button"
+                        variant="accent"
+                        size="sm"
+                        onClick={() => onConsumeNewAdminPath?.()}
+                      >
+                        J’ai noté ce chemin
+                      </MotionButton>
+                    </div>
+                  )}
                   <form onSubmit={handleAdminPasswordChange} className="space-y-3">
                     <div>
                       <label className={LABEL_CLASS}>Mot de passe actuel</label>

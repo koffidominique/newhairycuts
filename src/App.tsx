@@ -53,6 +53,7 @@ export default function App() {
     [activeMemberships]
   );
   const [adminEmail, setAdminEmail] = useState<string>('');
+  const [adminNextPath, setAdminNextPath] = useState<string | null>(null);
   const [privateRouteUnlocked, setPrivateRouteUnlocked] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -424,9 +425,10 @@ export default function App() {
       {universe === 'superadmin' && privateRouteUnlocked && !adminToken && (
         <SuperadminAuthGate
           token={adminToken}
-          onAuthenticated={async (tok, mail) => {
+          onAuthenticated={async (tok, mail, nextPath) => {
             setAdminToken(tok);
             setAdminEmail(mail);
+            setAdminNextPath(nextPath ?? null);
             const result = await fetchNeonState(tok);
             if (result.connected && result.payload && Array.isArray(result.payload.establishments) && result.payload.establishments.length > 0) {
               neonConnectedRef.current = true;
@@ -450,11 +452,14 @@ export default function App() {
           onToggleTheme={() => setDarkMode((d) => !d)}
           authToken={adminToken}
           adminEmail={adminEmail}
+          newAdminPath={adminNextPath}
+          onConsumeNewAdminPath={() => setAdminNextPath(null)}
           onRefreshDb={refreshServerStateFromServer}
           onLogout={() => {
             void logoutAdminAccount(adminToken);
             setAdminToken(null);
             setAdminEmail('');
+            setAdminNextPath(null);
             navigateUniverse('public');
             notify('Déconnecté de l’espace Superadmin.', 'info');
           }}
