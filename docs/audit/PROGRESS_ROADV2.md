@@ -616,3 +616,16 @@ aucun secret ne transite par le dépôt ni par le chat.
   `neonConfigured:true` ; puis Phase 4 (secrets Webmaster). Fusion de la
   branche dans `main` recommandée avant nouveaux pushes (branche de
   production Vercel = `main`).
+
+## Piège NODE_ENV=production au build Vercel (2026-12-30)
+
+- Un redéploiement Vercel a échoué : `npm ci` n'a installé que 207 paquets
+  (production seule) au lieu de 546 → `vite-plugin-pwa` introuvable → build
+  KO. Cause : `NODE_ENV=production` présent dans les variables du projet →
+  npm omet les devDependencies. La production en ligne n'a jamais été
+  affectée (l'alias reste sur le dernier déploiement réussi).
+- Correctif pérenne : `.npmrc` avec `include=dev` (les devDependencies sont
+  nécessaires au build, partout). Vérifié : `NODE_ENV=production npm ci`
+  installe à nouveau les 546 paquets.
+- Recommandation : ne pas définir `NODE_ENV` sur Vercel (géré par la
+  plateforme) ; c'est sans risque désormais grâce au `.npmrc`.
