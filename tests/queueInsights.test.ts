@@ -4,6 +4,7 @@ import {
   findCustomerByPhone,
   getCustomerTier,
   resolveQueueCustomerTier,
+  sortQueueWaiting,
 } from '../src/domain/queueInsights';
 import type { CustomerRecord } from '../src/types/domain';
 
@@ -64,5 +65,51 @@ describe('Estimation du temps d’attente en file', () => {
     expect(estimateQueueWaitMinutes({ waitingAhead: 2, averageServiceMinutes: 0, parallelStylists: 2 })).toBeNull();
     // Valeurs aberrantes bornées : jamais négatif, parallélisme ≥ 1.
     expect(estimateQueueWaitMinutes({ waitingAhead: -3, averageServiceMinutes: 30, parallelStylists: 0 })).toBe(30);
+  });
+});
+
+describe('Ordre d’appel de la file', () => {
+  const ticket = (id: string, patch: Record<string, unknown> = {}) => ({
+    id,
+    status: 'WAITING',
+    priority: false,
+    effectiveAt: null,
+    checkedInAt: null,
+    createdAt: '2026-03-31T10:00:00Z',
+    ...patch,
+  });
+
+  it('temps effectif d’abord (comme le serveur), puis priorité, puis fidélité, puis ancienneté', () => {
+    const tiers: Record<string, 'VIP' | 'Fidèle' | 'Régulier' | 'Nouveau' | null> = {
+      t_early: 'Nouveau',
+      t_priority: 'Nouveau',
+      t_vip: 'VIP',
+      t_fidele: 'Fidèle',
+      t_late: 'VIP',
+    };
+    const sorted = sortQueueWaiting(
+      [
+        ticket('t_fidele', { effectiveAt: '2026-03-31T10:30:00Z', createdAt: '2026-03-31T10:30:00Z' }),
+        ticket('t_late', { effectiveAt: '2026-03-31T11:00:00Z', priority: true, createdAt: '2026-03-31T11:00:00Z' }),
+        ticket('t_vip', { effectiveAt: '2026-03-31T10:30:00Z', createdAt: '2026-03-31T10:31:00Z' }),
+        ticket('t_priority', { effectiveAt: '2026-03-31T10:30:00Z', priority: true, createdAt: '2026-03-31T10:32:00Z' }),
+        ticket('t_early', { effectiveAt: '2026-03-31T10:00:00Z', createdAt: '2026-03-31T10:00:00Z' }),
+      ],
+      (t) => tiers[t.id] ?? null
+    );
+    // t_early : temps effectif le plus ancien, devant tout le monde.
+    // À 10:30 : la prioritaire d'abord, puis VIP avant Fidèle (fidélité en départage).
+    // t_late : prioritaire mais temps effectif postérieur → derrière le groupe de 10:30.
+    expect(sorted.map((t) => t.id)).toEqual(['t_early', 't_priority', 't_vip', 't_fidele', 't_late']);
+  });
+
+  it('sans temps effectif : repli sur l’arrivée puis la création, liste non mutée', () => {
+    const input = [
+      ticket('b', { createdAt: '2026-03-31T10:05:00Z' }),
+      ticket('a', { createdAt: '2026-03-31T10:00:00Z' }),
+    ];
+    const sorted = sortQueueWaiting(input, () => null);
+    expect(sorted.map((t) => t.id)).toEqual(['a', 'b']);
+    expect(input.map((t) => t.id)).toEqual(['b', 'a']);
   });
 });

@@ -532,6 +532,14 @@ export interface AppNotification {
   createdAt: string;
 }
 
+export interface PlatformAnnouncement {
+  title: string;
+  message: string;
+  level: 'info' | 'warning';
+  active: boolean;
+  updatedAt: string;
+}
+
 export interface PlatformSettings {
   platformName: string;
   supportPhone: string;
@@ -541,6 +549,8 @@ export interface PlatformSettings {
   marketplaceCommissionRate: number; // integer %
   deliveryFeeXof: number;
   maintenanceMode: boolean;
+  /** Annonce du SuperAdmin affichée en bannière dans les salons (optionnelle). */
+  announcement?: PlatformAnnouncement;
 }
 
 export interface CmsFeatureCard {

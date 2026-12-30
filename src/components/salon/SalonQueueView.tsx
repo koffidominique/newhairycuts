@@ -39,6 +39,7 @@ import {
 import {
   getCustomerTier,
   resolveQueueCustomerTier,
+  sortQueueWaiting,
   type CustomerTier,
 } from '../../domain/queueInsights';
 
@@ -183,6 +184,9 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
   const called = tickets.filter((t) => t.status === 'CALLED');
   const inService = tickets.filter((t) => t.status === 'IN_SERVICE');
   const waiting = tickets.filter((t) => t.status === 'WAITING');
+  // Ordre d'appel affiché : aligné serveur (temps effectif, priorité) avec
+  // la fidélité en départage — le premier est le « prochain appelé ».
+  const sortedWaiting = sortQueueWaiting(waiting, tierForTicket);
   const finished = tickets.filter((t) => ['DONE', 'NO_SHOW', 'CANCELLED', 'EXPIRED'].includes(t.status));
   const occupiedSeats = new Set(
     [...called, ...inService].map((t) => t.seatLabel).filter((label) => label.length > 0)
@@ -345,6 +349,32 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
         ))}
       </div>
 
+      {/* Disponibilité instantanée des coiffeurs */}
+      <ElevatedCard interactive={false} className="p-4">
+        <h3 className="text-sm font-bold mb-2.5">Coiffeurs — disponibilité instantanée</h3>
+        {stylists.length === 0 ? (
+          <p className="text-xs text-ink">Aucun coiffeur actif dans cet établissement.</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {stylists.map((stylist) => {
+              const busy = inService.some((t) => t.stylistId === stylist.id);
+              const calledFor = !busy && called.some((t) => t.stylistId === stylist.id);
+              return (
+                <span
+                  key={stylist.id}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-full border border-line bg-surface"
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${busy ? 'bg-amber-500' : calledFor ? 'bg-sky-500' : 'bg-emerald-500'}`}
+                  />
+                  {stylist.fullName} · {busy ? 'En prestation' : calledFor ? 'Appelé' : 'Disponible'}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </ElevatedCard>
+
       <div className="grid grid-cols-1 xl:grid-cols-[340px_1fr] gap-4 items-start">
         {/* Colonne gauche : appel + ajout + réglages */}
         <div className="space-y-4">
@@ -388,12 +418,12 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               <BellRing className="w-4 h-4" />
               {callBusy
                 ? 'Appel…'
-                : waiting.length > 0
-                  ? `Appeler ${waiting[0].label} — ${ticketName(waiting[0])}`
+                : sortedWaiting.length > 0
+                  ? `Appeler ${sortedWaiting[0].label} — ${ticketName(sortedWaiting[0])}`
                   : 'Aucun client présent en attente'}
             </MotionButton>
             <p className="text-[11px] text-ink">
-              Ordre : temps effectif (heure d’arrivée ou heure de RDV honorée), puis VIP, puis ancienneté. Un rendez-vous réservé n’est appelé que par son coiffeur.
+              Ordre : temps effectif (heure d’arrivée ou heure de RDV honorée), puis priorité et fidélité (VIP/Fidèle), puis ancienneté. Un rendez-vous réservé n’est appelé que par son coiffeur.
             </p>
           </ElevatedCard>
 
@@ -560,7 +590,7 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
               </p>
             )}
             <div className="space-y-2">
-              {waiting.map((t) => (
+              {sortedWaiting.map((t) => (
                 <div
                   key={t.id}
                   className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-surface"
@@ -574,6 +604,11 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                   <div className="flex-1 min-w-[170px]">
                     <p className="text-sm font-semibold flex items-center gap-2 flex-wrap">
                       {ticketName(t)}
+                      {sortedWaiting[0]?.id === t.id && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-surface-2 text-ink">
+                          Prochain appelé
+                        </span>
+                      )}
                       {t.priority && (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-primary text-on-primary">
                           VIP

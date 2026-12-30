@@ -27,6 +27,7 @@ import {
   MotionButton,
   SegmentedControl,
 } from '../ui/MotionPrimitives';
+import { getCustomerTier } from '../../domain/queueInsights';
 import { executeAtomicSale } from '../../services/hairycutStore';
 import { createSaleViaApi } from '../../services/tenantApiClient';
 
@@ -78,6 +79,12 @@ export function SalonPosView({
   const [secondaryMethod, setSecondaryMethod] = useState<Exclude<PaymentMethod, 'combined'> | ''>('');
   const [secondaryAmount, setSecondaryAmount] = useState(0);
   const [receiptTicket, setReceiptTicket] = useState<TicketRecord | null>(null);
+  const receiptCustomer = receiptTicket?.customerId
+    ? db.customers.find((c) => c.id === receiptTicket.customerId) ?? null
+    : null;
+  const receiptTier = receiptCustomer ? getCustomerTier(receiptCustomer) : null;
+  // Même règle que la caisse (hairycutStore) : 1 point fidélité par tranche de 500 XOF encaissés.
+  const receiptPointsEarned = receiptTicket ? Math.floor(receiptTicket.totalXof / 500) : 0;
 
   const canDiscount = hasPermission(operatorRole, 'sales.discount', operatorStaff);
   const canValidate = hasPermission(operatorRole, 'sales.validate', operatorStaff);
@@ -590,6 +597,21 @@ export function SalonPosView({
                   Règlement :{' '}
                   {receiptTicket.payments.map((p) => `${p.method} (${formatXof(p.amountXof)})`).join(' + ')}
                 </div>
+                {receiptCustomer && receiptTier && (
+                  <div className="text-[11px] text-ink border-t border-line pt-2 space-y-0.5">
+                    <div className="flex justify-between">
+                      <span>Fidélité</span>
+                      <span className="font-semibold">
+                        Niveau {receiptTier} · solde {receiptCustomer.loyaltyPoints} pts
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Points gagnés sur cette visite</span>
+                      <span className="font-mono tabular-nums">+{receiptPointsEarned} pts</span>
+                    </div>
+                    <p className="text-muted">Merci de votre visite — présentez ce reçu lors de votre prochain rendez-vous.</p>
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex items-center justify-end gap-2">

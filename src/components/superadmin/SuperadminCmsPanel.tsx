@@ -13,6 +13,7 @@ import {
   getEffectiveCms,
   sanitizeProductImageUrl,
   updateCmsContent,
+  updatePlatformAnnouncement,
 } from '../../services/hairycutStore';
 import { formatDateTimeFr, generateId, todayIsoDate } from '../../utils/format';
 import {
@@ -35,7 +36,7 @@ interface SuperadminCmsPanelProps {
   onServerSynced?: () => void | Promise<void>;
 }
 
-type CmsSubTab = 'hero' | 'vision' | 'testimonials' | 'news' | 'business';
+type CmsSubTab = 'hero' | 'vision' | 'testimonials' | 'news' | 'business' | 'announcement';
 
 export function SuperadminCmsPanel({
   db,
@@ -48,6 +49,27 @@ export function SuperadminCmsPanel({
   const [draft, setDraft] = useState<SiteCmsContent>(() => getEffectiveCms(db));
   const [subTab, setSubTab] = useState<CmsSubTab>('hero');
   const [cmsBusy, setCmsBusy] = useState(false);
+  // Annonce plateforme (diffusée aux espaces salon) : brouillon local indépendant.
+  const [annTitle, setAnnTitle] = useState(db.platformSettings.announcement?.title ?? '');
+  const [annMessage, setAnnMessage] = useState(db.platformSettings.announcement?.message ?? '');
+  const [annLevel, setAnnLevel] = useState<'info' | 'warning'>(
+    db.platformSettings.announcement?.level ?? 'info'
+  );
+  const [annActive, setAnnActive] = useState(db.platformSettings.announcement?.active ?? true);
+  const [annSaved, setAnnSaved] = useState(false);
+
+  const saveAnnouncement = () => {
+    onUpdateDb(updatePlatformAnnouncement(db, { title: annTitle, message: annMessage, level: annLevel, active: annActive }));
+    setAnnSaved(true);
+    window.setTimeout(() => setAnnSaved(false), 2500);
+  };
+  const clearAnnouncement = () => {
+    onUpdateDb(updatePlatformAnnouncement(db, null));
+    setAnnTitle('');
+    setAnnMessage('');
+    setAnnActive(true);
+    setAnnSaved(false);
+  };
   const [blogBusy, setBlogBusy] = useState<string | null>(null);
 
   async function handleSave() {
@@ -228,6 +250,7 @@ export function SuperadminCmsPanel({
           { value: 'testimonials', label: `Témoignages (${draft.testimonials.length})` },
           { value: 'news', label: `Conseil & Actu (${draft.articles.length})` },
           { value: 'business', label: 'Modèle & Ambition' },
+          { value: 'announcement', label: 'Annonces plateforme' },
         ]}
       />
 
@@ -784,6 +807,87 @@ export function SuperadminCmsPanel({
             ))}
           </div>
         </div>
+      )}
+
+      {subTab === 'announcement' && (
+        <ElevatedCard interactive={false} className="p-6 space-y-4">
+          <div>
+            <h3 className="text-lg font-bold mb-1">Annonce plateforme</h3>
+            <p className="text-sm text-ink">
+              Message diffusé en bannière dans l’espace salon de tous les établissements
+              (visible même avec un abonnement bloqué).
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className={LABEL_CLASS} htmlFor="ann-title">Titre</label>
+            <input
+              id="ann-title"
+              className={INPUT_CLASS}
+              value={annTitle}
+              maxLength={120}
+              onChange={(e) => setAnnTitle(e.target.value)}
+              placeholder="Ex. Maintenance dimanche de 2h à 3h"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className={LABEL_CLASS} htmlFor="ann-message">Message</label>
+            <textarea
+              id="ann-message"
+              className={INPUT_CLASS}
+              rows={3}
+              value={annMessage}
+              maxLength={500}
+              onChange={(e) => setAnnMessage(e.target.value)}
+              placeholder="Détail de l’annonce affichée aux salons…"
+            />
+            <p className="text-[11px] text-muted">{annMessage.length}/500</p>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-4">
+            <div className="space-y-1.5">
+              <span className={LABEL_CLASS}>Niveau</span>
+              <SegmentedControl
+                value={annLevel}
+                options={[
+                  { value: 'info', label: 'Information' },
+                  { value: 'warning', label: 'Alerte' },
+                ]}
+                onChange={(v) => setAnnLevel(v as 'info' | 'warning')}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm pb-2.5">
+              <input
+                type="checkbox"
+                checked={annActive}
+                onChange={(e) => setAnnActive(e.target.checked)}
+                className="w-4 h-4 accent-current"
+              />
+              Annonce active
+            </label>
+          </div>
+
+          {db.platformSettings.announcement && (
+            <p className="text-xs text-muted">
+              Actuellement diffusée : « {db.platformSettings.announcement.title} » (
+              {db.platformSettings.announcement.level === 'warning' ? 'alerte' : 'info'} ·{' '}
+              {db.platformSettings.announcement.active ? 'active' : 'inactive'} · mise à jour le{' '}
+              {formatDateTimeFr(db.platformSettings.announcement.updatedAt)})
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <MotionButton variant="accent" onClick={saveAnnouncement}>
+              {annSaved ? 'Annonce enregistrée ✓' : 'Publier l’annonce'}
+            </MotionButton>
+            {db.platformSettings.announcement && (
+              <MotionButton variant="danger" onClick={clearAnnouncement}>
+                Retirer l’annonce
+              </MotionButton>
+            )}
+          </div>
+        </ElevatedCard>
       )}
 
       {subTab === 'business' && (

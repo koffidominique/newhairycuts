@@ -72,6 +72,24 @@ export function SalonCalendarView({
       .sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`));
   }, [db.bookings, establishment.id, viewMode]);
 
+  const todaySummary = useMemo(() => {
+    const today = todayIsoDate();
+    const todays = db.bookings.filter((b) => b.establishmentId === establishment.id && b.date === today);
+    const activeStatuses = ['pending', 'confirmed', 'in_progress'];
+    const active = todays.filter((b) => activeStatuses.includes(b.status));
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    const next =
+      active
+        .filter((b) => b.startTime >= nowTime)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime))[0] ?? null;
+    return {
+      total: todays.length,
+      pending: todays.filter((b) => b.status === 'pending').length,
+      valueXof: active.reduce((sum, b) => sum + b.amountXof, 0),
+      next,
+    };
+  }, [db.bookings, establishment.id]);
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -157,6 +175,31 @@ export function SalonCalendarView({
           Nouveau rendez-vous
         </MotionButton>
       </div>
+
+      {/* Préparation du jour : charge, confirmations en attente, prochain RDV */}
+      <ElevatedCard interactive={false} className="p-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <span className="font-bold flex items-center gap-2">
+          <CalendarIcon className="w-4 h-4" /> Aujourd'hui
+        </span>
+        <span className="text-ink">
+          {todaySummary.total} RDV · {formatXof(todaySummary.valueXof)} de réservations actives
+        </span>
+        {todaySummary.pending > 0 && (
+          <span className="text-danger font-semibold flex items-center gap-1">
+            <Clock className="w-3.5 h-3.5" /> {todaySummary.pending} à confirmer
+          </span>
+        )}
+        <span className="text-ink">
+          {todaySummary.next ? (
+            <>
+              Prochain : <strong>{todaySummary.next.startTime}</strong> — {todaySummary.next.customerName} (
+              {todaySummary.next.serviceName})
+            </>
+          ) : (
+            'Aucun autre RDV aujourd’hui'
+          )}
+        </span>
+      </ElevatedCard>
 
       {/* Stylist Columns Overview */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
