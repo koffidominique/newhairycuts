@@ -110,6 +110,13 @@ import {
   setManagerMembershipActiveOnServer,
 } from './server/managerInvitations.ts';
 import {
+  createGalleryItemOnServer,
+  deleteGalleryItemOnServer,
+  listGalleryItemsOnServer,
+  listPublicGalleryOnServer,
+  updateGalleryItemOnServer,
+} from './server/gallery.ts';
+import {
   createSubscriptionPaymentRequestOnServer,
   getOrganizationEntitlementsOnServer,
   getOrganizationSubscription,
@@ -456,6 +463,20 @@ const managerInvitationAcceptSchema = z.object({
   fullName: z.string().trim().min(2).max(160),
   password: z.string().min(1).max(200),
 });
+
+const galleryItemCreateSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  category: z.string().trim().min(1).max(40),
+  description: z.string().trim().max(300).optional().default(''),
+  imageUrl: z.string().trim().min(1).max(500),
+  stylistId: z.string().trim().max(64).nullable().optional(),
+  stylistName: z.string().trim().max(80).optional().default(''),
+  featured: z.boolean().optional().default(false),
+  active: z.boolean().optional().default(true),
+  sortOrder: z.number().int().min(0).max(999).optional().default(0),
+});
+
+const galleryItemUpdateSchema = galleryItemCreateSchema.partial();
 
 const managerMembershipActiveSchema = z.object({
   establishmentId: z.string().trim().min(1).max(120).nullable().optional(),
@@ -1920,6 +1941,86 @@ async function createApp(): Promise<express.Express> {
       sendTenantResult(res, result);
     } catch (err) {
       console.error('[api/v1/manager-invitations/accept-authenticated POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // --- Galerie vitrine du salon (garde-fous par plan côté serveur) ---
+  app.get('/api/v1/organizations/:id/establishments/:estId/gallery', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await listGalleryItemsOnServer(db, req.params.id, req.params.estId, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/establishments/:estId/gallery GET] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/organizations/:id/establishments/:estId/gallery', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = galleryItemCreateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide pour la réalisation.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await createGalleryItemOnServer(db, req.params.id, req.params.estId, toTenantActor(auth), parsed.data);
+      sendTenantResult(res, result, 201);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/establishments/:estId/gallery POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.put('/api/v1/organizations/:id/establishments/:estId/gallery/:itemId', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = galleryItemUpdateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide pour la réalisation.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await updateGalleryItemOnServer(db, req.params.id, req.params.estId, req.params.itemId, toTenantActor(auth), parsed.data);
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/establishments/:estId/gallery/:itemId PUT] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.delete('/api/v1/organizations/:id/establishments/:estId/gallery/:itemId', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await deleteGalleryItemOnServer(db, req.params.id, req.params.estId, req.params.itemId, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/establishments/:estId/gallery/:itemId DELETE] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // Lecture publique de la galerie d'un salon publié (page publique).
+  app.get('/api/v1/public/establishments/:id/gallery', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    try {
+      const result = await listPublicGalleryOnServer(db, req.params.id);
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/public/establishments/:id/gallery GET] error:', err instanceof Error ? err.message : 'unknown');
       res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
     }
   });

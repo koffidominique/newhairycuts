@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -63,6 +63,8 @@ import { BrandLogo } from '../shared/BrandLogo';
 import {
   createBookingViaApi,
   createMarketplaceOrderViaApi,
+  fetchPublicGallery,
+  type GalleryItemDto,
 } from '../../services/tenantApiClient';
 
 export interface CartEntry {
@@ -108,6 +110,26 @@ export function PublicPortal({
 
   const [tab, setTab] = useState<PublicTab>('home');
   const [selectedSalonId, setSelectedSalonId] = useState<string | null>(null);
+  const [salonGallery, setSalonGallery] = useState<GalleryItemDto[]>([]);
+
+  // Galerie vitrine publique du salon consulté (réalisations publiées).
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSalonId) {
+      setSalonGallery([]);
+      return;
+    }
+    fetchPublicGallery(selectedSalonId)
+      .then((res) => {
+        if (!cancelled) setSalonGallery(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setSalonGallery([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSalonId]);
   const [salonQuery, setSalonQuery] = useState('');
   const [communeFilter, setCommuneFilter] = useState<string>('all');
   const [audienceFilter, setAudienceFilter] = useState<'all' | SalonAudience>('all');
@@ -1309,6 +1331,38 @@ export function PublicPortal({
                 userToken={userToken ?? null}
                 onNotify={onNotify}
               />
+
+              {salonGallery.length > 0 && (
+                <div className="mt-10">
+                  <h2 className="text-xl font-bold text-ink mb-1.5">Réalisations du salon</h2>
+                  <p className="text-sm text-ink mb-5">
+                    Le savoir-faire de l'équipe en images — coupes, coiffures et modèles réalisés ici.
+                  </p>
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                    {salonGallery.map((item) => (
+                      <ElevatedCard key={item.id} interactive={false} className="overflow-hidden">
+                        <div className="aspect-[4/3] w-full relative">
+                          <SafeImage src={item.imageUrl} alt={item.title} className="w-full h-full" />
+                          {item.featured && (
+                            <span className="absolute top-2 left-2 flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full bg-surface-2 text-ink">
+                              <Star className="w-3 h-3 fill-current" /> À la une
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-3.5">
+                          <p className="text-sm font-semibold leading-snug">{item.title}</p>
+                          <p className="text-[11px] text-ink mt-0.5">
+                            {item.category}{item.stylistName ? ` · par ${item.stylistName}` : ''}
+                          </p>
+                          {item.description && (
+                            <p className="text-xs text-ink mt-1 line-clamp-2">{item.description}</p>
+                          )}
+                        </div>
+                      </ElevatedCard>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="mt-10">
                 <h2 className="text-xl font-bold text-ink mb-5">

@@ -36,7 +36,7 @@ dans un chat**. `.env` est déjà ignoré par Git (`.gitignore: .env*`).
 ## 3. Premier démarrage
 
 Au premier boot, le serveur applique **automatiquement** les migrations
-versionnées `001` → `012` (`docs/deployment/migrations/`, idempotentes et
+versionnées `001` → `013` (`docs/deployment/migrations/`, idempotentes et
 journalisées avec checksum, schéma `hairycut_app`). Aucune commande manuelle.
 Log attendu :
 
@@ -97,6 +97,34 @@ Comportement :
   `not_configured`), prestataire et identifiant du message (migration `012`) ;
 - le bouton « Renvoyer » (écran Équipe) révoque l'ancien lien et émet un
   nouveau jeton — l'ancien lien ne fonctionne plus — puis relance l'envoi.
+
+## 5ter. Galerie vitrine du salon (garde-fous par plan)
+
+Les salons peuvent publier leurs réalisations (coupes, coiffures, modèles…)
+dans une galerie affichée sur leur page publique HairyCut (« Réalisations
+du salon »). La table `gallery_items` est créée par la migration `013`,
+appliquée automatiquement au boot. Aucune variable d'environnement requise.
+
+Garde-fous appliqués **côté serveur** selon le plan de l'organisation :
+
+| Plan | Galerie (`showcase.gallery`) | Plafond de photos actives / salon | « À la une » (`showcase.featured`) |
+|---|---|---|---|
+| Essai gratuit | Non | 0 | Non |
+| Essentiel | Non | 0 | Non |
+| Pro | Oui | 24 | Non |
+| Réseau | Oui | Illimité | Oui |
+| Plan sur mesure (SuperAdmin) | Selon la case cochée | 24 si inclus | Selon la case cochée |
+
+Activation sur une base existante : les plans déjà persistés conservent
+leurs fonctionnalités enregistrées ; dans le SuperAdmin (éditeur de plan),
+cochez « Galerie vitrine du salon » sur le plan Pro (et « Réalisations
+à la une » sur Réseau) puis enregistrez — les salons concernés voient
+l'onglet verrouillé se débloquer immédiatement.
+
+Gestion : écran salon « Galerie vitrine », réservé au Propriétaire et aux
+Gérants (compte utilisateur connecté requis ; un Gérant restreint sans
+`services.update` est refusé). La lecture publique ne montre que les
+réalisations actives d'un établissement publié.
 
 ## Notes
 
