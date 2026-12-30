@@ -3,8 +3,8 @@ import express from 'express';
 import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { z } from 'zod';
-import { createServer as createViteServer } from 'vite';
 import type { HairyCutDatabase } from './src/types/domain.ts';
 import {
   checkNeonHealth,
@@ -666,7 +666,7 @@ function isSameOriginOrCustomHeader(req: express.Request): boolean {
   }
 }
 
-async function startServer() {
+async function createApp(): Promise<express.Express> {
   try {
     await initRuntimeDatabase();
     const runtimeDb = getRuntimeDatabase();
@@ -690,12 +690,19 @@ async function startServer() {
       // mode dégradé silencieux qui masquerait une erreur de configuration
       // (mauvaise chaîne, sslmode, rôle…) et ferait diverger les données.
       console.error('[db] NEON_DATABASE_URL/DATABASE_URL est définie mais la connexion a échoué — vérifiez la chaîne de connexion Neon (hôte, mot de passe, sslmode=require, endpoint poolé) puis redémarrez.');
-      process.exit(1);
+      throw err;
     }
     console.error('[db] démarrage en mode dégradé (base locale PGlite uniquement) :', err instanceof Error ? err.message : err);
   }
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', async (_req, res) => {
@@ -2638,6 +2645,10 @@ async function startServer() {
   });
 
   if (!isProduction) {
+    // Import paresseux via une variable : Vite (dev uniquement) ne doit pas
+    // être embarqué dans le bundle production ni dans les fonctions serverless.
+    const viteSpecifier: string = 'vite';
+    const { createServer: createViteServer } = (await import(viteSpecifier)) as typeof import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -2671,9 +2682,16 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(import.meta.dirname, 'dist');
+    // Deux dispositions possibles : source exécutée par tsx (racine/dist)
+    // ou bundle compilé dist-server/server.js (dist-server/../dist).
+    const distDir = [path.resolve(import.meta.dirname, 'dist'), path.resolve(import.meta.dirname, '..', 'dist')]
+      .find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ?? path.resolve(import.meta.dirname, 'dist');
     app.use(express.static(distDir));
-    app.use((_req, res) => {
+    app.use((req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
@@ -2683,12 +2701,29 @@ async function startServer() {
     });
   }
 
+  return app;
+}
+
+async function startServer() {
+  const app = await createApp();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[hairycut] server listening on http://0.0.0.0:${PORT} (db=${getRuntimeDatabase()?.kind ?? 'none'}, neon=${isNeonConfigured()})`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('[hairycut] fatal startup error:', err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+// Le serveur HTTP ne démarre que lorsque ce fichier est exécuté directement
+// (`tsx server.ts` en dev, `node dist-server/server.js` en production).
+// Importé par la fonction serverless (api/index.ts), il expose simplement
+// createApp() — aucune écoute de port dans ce contexte. En mode long-running,
+// createApp() rejette quand la base externe configurée est injoignable :
+// l'arrêt immédiat (fail-fast) est donc conservé ici via process.exit(1).
+const entryPoint = process.argv[1];
+const isMainModule = entryPoint !== undefined && import.meta.url === pathToFileURL(path.resolve(entryPoint)).href;
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error('[hairycut] fatal startup error:', err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
+
+export { createApp };

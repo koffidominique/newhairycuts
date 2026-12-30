@@ -11,7 +11,7 @@ disparaissent avec le conteneur).
 1. Console Neon → créer (ou ouvrir) le projet HairyCut.
 2. Copier la **chaîne de connexion** (`Connection string`) :
    - **Endpoint poolé** (PgBouncer) : recommandé en serverless (Vercel).
-   - **Endpoint direct** : pour un serveur long-running (`tsx server.ts`).
+   - **Endpoint direct** : pour un serveur long-running (`npm start` = `node dist-server/server.js` après `npm run build`).
    Les deux conviennent au pool du serveur (max 8 connexions).
 3. Rôle : utiliser le rôle propriétaire par défaut (`neondb_owner`).
    Il ne doit **pas** avoir l'attribut `BYPASSRLS` (Neon ne le donne pas par

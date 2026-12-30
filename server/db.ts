@@ -9,7 +9,6 @@
 import fs from 'fs';
 import path from 'path';
 import pg from 'pg';
-import { PGlite } from '@electric-sql/pglite';
 
 const { Pool } = pg;
 
@@ -114,7 +113,12 @@ export function createPgDatabase(connectionString: string): Database {
 
 /** Adaptateur PostgreSQL embarqué (développement hors ligne / tests). */
 export async function createPgliteDatabase(dataDir?: string): Promise<Database> {
-  let pgInstance: PGlite;
+  // Import dynamique : PGlite est un outil de développement uniquement. Les
+  // installations de production (`npm ci --omit=dev`) et les fonctions
+  // serverless ne le contiennent pas — et la base externe (Neon/Supabase)
+  // ne l'utilise jamais.
+  const { PGlite } = await import('@electric-sql/pglite');
+  let pgInstance: InstanceType<typeof PGlite>;
   if (dataDir) {
     fs.mkdirSync(path.dirname(dataDir), { recursive: true });
     pgInstance = new PGlite(dataDir);

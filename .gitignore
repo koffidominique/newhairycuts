@@ -9,3 +9,6 @@ coverage/
 
 # Base PostgreSQL locale embarquée (développement)
 .local/
+
+# Bundle serveur de production (npm run build:server)
+dist-server/

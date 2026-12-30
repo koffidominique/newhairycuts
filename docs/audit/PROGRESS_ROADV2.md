@@ -571,3 +571,26 @@ aucun secret ne transite par le dépôt ni par le chat.
 - Audit : `ADMIN_ROUTE_ROTATED` journalisé sans jamais écrire le chemin.
 - Vérifié : typecheck, tests 106/106 (dont 2 nouveaux sur la génération,
   la rotation et la priorité env), build, smoke bout-en-bout 7/7.
+
+## Phase 2 roadmap — exécution production (2026-12-30)
+
+- Serveur compilé en JS : `build:server` (esbuild, bundle ESM unique,
+  externes `pg`/`vite`/`@electric-sql/pglite`, banner `createRequire`)
+  → `dist-server/server.js` ; `npm start` = `node dist-server/server.js`.
+- Refactor `server.ts` : `createApp()` exporté (throw sur base externe
+  injoignable → exit 1 en long-running, 500 propre en serverless) ;
+  écoute HTTP seulement en exécution directe ; Vite chargé paresseusement ;
+  PGlite en import dynamique (jamais requis en production).
+- Production : sert `dist/` (layouts source et bundle), fallback SPA hors
+  `/api/*`, 404 JSON sur `/api/*` inconnu, en-têtes de sécurité Express
+  (`nosniff`, `DENY`, `Referrer-Policy`, sans `x-powered-by`).
+- `esbuild` en dépendances (`^0.28`, peerOptional de vite 8) : `npm ci`
+  strict fonctionne ; `package-lock.json` désormais suivi ; `engines`
+  Node 22.x + `.nvmrc`.
+- Voie Vercel serverless : `api/index.ts` + rewrite `/api/*` +
+  `includeFiles` migrations dans `vercel.json` (variables dans le
+  dashboard Vercel, scope Production).
+- Vérifié : typecheck, tests 106/106, build complet, smokes bundle
+  compilé / dev tsx+Vite / handler serverless / boot après
+  `npm ci --omit=dev` — tous verts. Reste Phase 2 côté hébergeur :
+  domaine + HTTPS.

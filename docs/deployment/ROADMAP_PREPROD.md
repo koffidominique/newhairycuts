@@ -35,18 +35,30 @@ reste à synchroniser et merger._
       `SuperadminAuthGate.tsx` (18x… préremplissage client ; le chemin reste
       la vraie barrière).
 
-## Phase 2 — Exécution production du serveur (~1 h)
+## Phase 2 — Exécution production du serveur ✅ (faite le 2026-12-30)
 
-- [ ] Trancher le mode de démarrage : `npm start` = `tsx server.ts` alors que
-      `tsx` est une **devDependency**. Choix : installer **toutes** les
-      dépendances en production (simple), ou compiler le serveur en JS
-      (build dédié, image plus légère). Tester la commande retenue telle quelle.
-- [ ] Confirmer que `server.ts` sert bien `dist/` (statique + fallback SPA
-      hors `/api/*`) **sans** le middleware Vite de dev — sinon l'ajouter.
-- [ ] `PORT` fourni par l'hébergeur (déjà géré, bind `0.0.0.0` ✓),
-      `NODE_ENV=production`.
-- [ ] Domaine + HTTPS (certificat de l'hébergeur ou du reverse-proxy) ;
-      vérifier les en-têtes de sécurité servis par la chaîne retenue.
+- [x] Mode de démarrage tranché : **compilation du serveur en JS**.
+      `npm run build` = `vite build` + bundle esbuild (`dist-server/server.js` ;
+      externes `pg`, `vite`, `@electric-sql/pglite` ; banner `createRequire`) ;
+      `npm start` = `node dist-server/server.js`. `tsx` reste confiné au dev.
+      Testé tel quel, y compris après `npm ci --omit=dev` (aucun outil dev
+      requis au runtime ; sans base externe, le mode dégradé PGlite démarre
+      proprement — en production, `NEON_DATABASE_URL` prend le relais).
+- [x] Le serveur sert `dist/` sans Vite en production : statique + fallback
+      SPA hors `/api/*` (les `/api/*` inconnus répondent 404 JSON). Les deux
+      dispositions de fichiers (source `tsx` et bundle `dist-server/`) sont
+      résolues, de même que le répertoire des migrations SQL.
+- [x] `PORT` fourni par l'hébergeur (déjà géré, bind `0.0.0.0` ✓),
+      `NODE_ENV=production`. Bonus voie Vercel : fonction serverless
+      `api/index.ts` (initialisation paresseuse mémoïsée) + rewrite `/api/*`
+      et `includeFiles` (migrations) dans `vercel.json` — les variables vont
+      alors dans le dashboard Vercel. `createApp()` est exporté et le serveur
+      ne démarre un port que lancé directement ; le fail-fast « base externe
+      injoignable » reste actif en mode long-running.
+- [ ] Domaine + HTTPS : certificat de l'hébergeur ou du reverse-proxy —
+      reste à faire au moment du choix final de l'hébergement.
+      En-têtes de sécurité servis par Express : faits (`nosniff`, `DENY`,
+      `Referrer-Policy`, `x-powered-by` retiré), alignés sur `vercel.json` ✓.
 
 ## Phase 3 — Base Neon (~30 min)
 
