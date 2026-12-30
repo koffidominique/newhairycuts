@@ -1,8 +1,12 @@
 # Configuration de l’accès privé Webmaster
 
-## Variables à configurer dans Vercel
+## Variables à configurer sur l’hébergement du serveur
 
-Dans **Project → Settings → Environment Variables**, ajoutez les variables suivantes pour Production (et Preview uniquement si vous souhaitez y ouvrir le portail) :
+Le backend de cette branche est un serveur **Express** démarré par `server.ts` (script `start`). Définissez ces variables dans l’environnement du processus Node qui exécute réellement ce serveur (service Node, VPS, conteneur ou plateforme compatible). Elles ne doivent jamais être exposées au navigateur ni préfixées par `VITE_`.
+
+Si le site est publié comme simple site statique Vite, ces API Express ne sont pas automatiquement déployées par ce seul build. Il faut d’abord héberger/adapter le serveur Express et faire pointer les requêtes `/api/*` vers lui. Le `vercel.json` actuel configure le build Vite et les rewrites SPA ; il ne déclare pas à lui seul une fonction Express.
+
+Sur une plateforme proposant un environnement de production, ajoutez les variables suivantes au **serveur de production** :
 
 - `SUPER_ADMIN_PATH` : un chemin aléatoire long, personnel et non réutilisé ailleurs. Il doit commencer par `/`. Ne le publiez pas et ne l’ajoutez jamais au dépôt.
 - `SUPER_ADMIN_EMAIL` : `admin@haircuts.com`.
@@ -25,8 +29,9 @@ Une ancienne variable `SUPER_ADMIN_PASSCODE` reste acceptée temporairement comm
 
 ## Après déploiement
 
-1. Renseignez les variables dans Vercel sans les committer.
-2. Relancez un déploiement afin que les fonctions serveur prennent en compte les nouvelles variables.
-3. Ouvrez uniquement votre chemin privé, connectez-vous avec le compte Webmaster.
+1. Renseignez les variables dans l’environnement du serveur Express sans les committer.
+2. Redémarrez/re-déployez le processus Node afin qu’il prenne en compte les nouvelles variables.
+3. Vérifiez que le domaine public transmet bien les requêtes `/api/*` à Express.
+4. Ouvrez uniquement votre chemin privé, connectez-vous avec le compte Webmaster.
 4. Dans **Paramètres globaux → Sécurité du compte Webmaster**, remplacez le mot de passe provisoire.
 5. Vérifiez que vous pouvez vous reconnecter avec le nouveau mot de passe, puis retirez `SUPER_ADMIN_INITIAL_PASSWORD` de Vercel et redéployez.
