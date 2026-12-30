@@ -4,6 +4,7 @@ import type {
   OpeningHour,
   SiteCmsContent,
 } from '../types/domain';
+import { PLAN_CATALOG } from '../domain/featureCatalog';
 import { hashPinLocal, todayIsoDate } from '../utils/format';
 
 export const HERO_IMAGE = '/src/assets/images/hero_salon_abidjan_1798581804482.jpg';
@@ -1253,60 +1254,7 @@ export function createSeedDatabase(): HairyCutDatabase {
       },
     ],
 
-    plans: [
-      {
-        id: 'trial',
-        name: 'Essai Gratuit',
-        description: 'Découverte complète pendant 14 jours sans engagement.',
-        monthlyPriceXof: 0,
-        trialDays: 14,
-        maxEstablishments: 1,
-        maxStaff: 3,
-        marketplaceEnabled: false,
-        advancedReportsEnabled: false,
-        visible: true,
-        sortOrder: 1,
-      },
-      {
-        id: 'essentiel',
-        name: 'Essentiel',
-        description: 'Idéal pour un salon indépendant : caisse, tickets et calendrier.',
-        monthlyPriceXof: 15000,
-        trialDays: 7,
-        maxEstablishments: 1,
-        maxStaff: 6,
-        marketplaceEnabled: true,
-        advancedReportsEnabled: false,
-        visible: true,
-        sortOrder: 2,
-      },
-      {
-        id: 'pro',
-        name: 'Professionnel',
-        description: 'Multi-équipes, stocks avancés, commissions et boutique marketplace.',
-        monthlyPriceXof: 29000,
-        trialDays: 7,
-        maxEstablishments: 3,
-        maxStaff: 20,
-        marketplaceEnabled: true,
-        advancedReportsEnabled: true,
-        visible: true,
-        sortOrder: 3,
-      },
-      {
-        id: 'reseau',
-        name: 'Réseau',
-        description: 'Chaînes et franchises multi-établissements avec pilotage centralisé.',
-        monthlyPriceXof: 65000,
-        trialDays: 14,
-        maxEstablishments: 15,
-        maxStaff: 100,
-        marketplaceEnabled: true,
-        advancedReportsEnabled: true,
-        visible: true,
-        sortOrder: 4,
-      },
-    ],
+    plans: PLAN_CATALOG.map((entry) => ({ ...entry })),
 
     paymentRequests: [
       {

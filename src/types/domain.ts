@@ -42,7 +42,11 @@ export type Permission =
   | 'finance.reports.view'
   | 'subscriptions.view'
   | 'subscriptions.manage'
-  | 'marketplace.manage';
+  | 'marketplace.manage'
+  | 'staff.manager_invite'
+  | 'finance.reports.advanced'
+  | 'permissions.manage'
+  | 'audit.view';
 
 export type SubscriptionPlanId = 'trial' | 'essentiel' | 'pro' | 'reseau';
 
@@ -402,6 +406,40 @@ export interface MarketplaceOrder {
   createdAt: string;
 }
 
+/**
+ * Identifiants stables des fonctionnalités des forfaits SaaS.
+ * Distincts des permissions métier (rôles) et des quotas quantitatifs :
+ * l'accès effectif = abonnement actif + fonctionnalité du plan + rôle + périmètre.
+ */
+export type FeatureKey =
+  | 'dashboard.basic'
+  | 'pos'
+  | 'tickets'
+  | 'cash.closing'
+  | 'services.management'
+  | 'customers.management'
+  | 'booking'
+  | 'queue'
+  | 'team.basic'
+  | 'manager.accounts'
+  | 'team.advanced'
+  | 'planning.advanced'
+  | 'commissions'
+  | 'inventory.basic'
+  | 'inventory.advanced'
+  | 'finance.basic'
+  | 'finance.advanced'
+  | 'reports.advanced'
+  | 'marketplace'
+  | 'customer.loyalty'
+  | 'marketing.campaigns'
+  | 'exports'
+  | 'multi.establishment'
+  | 'network.analytics'
+  | 'permissions.custom'
+  | 'audit.advanced'
+  | 'support.priority';
+
 export interface SubscriptionPlan {
   id: SubscriptionPlanId;
   name: string;
@@ -410,9 +448,24 @@ export interface SubscriptionPlan {
   trialDays: number;
   maxEstablishments: number;
   maxStaff: number;
+  /** Comptes Gérants actifs maximum (les invitations en attente réservent une place). */
+  maxManagerAccounts: number;
+  /**
+   * Fonctionnalités incluses (catalogue central). Absent = défaut du catalogue
+   * pour cet identifiant de plan ; les anciens drapeaux marketplaceEnabled /
+   * advancedReportsEnabled restent lus comme compatibilité (voir resolvePlanFeatures).
+   */
+  features?: FeatureKey[];
   marketplaceEnabled: boolean;
   advancedReportsEnabled: boolean;
   visible: boolean;
+  /** Plan mis en avant commercialement (« recommandé »). */
+  recommended?: boolean;
+  /** Archivé : non sélectionnable pour une nouvelle souscription, historique conservé. */
+  archived?: boolean;
+  /** Version de configuration commerciale (incrémentée à chaque modification SuperAdmin). */
+  version?: number;
+  updatedAt?: string;
   sortOrder: number;
 }
 

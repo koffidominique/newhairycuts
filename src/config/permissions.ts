@@ -81,14 +81,18 @@ export const PERMISSION_CATALOG: { permission: Permission; label: string; group:
   { permission: 'staff.create', label: 'Ajouter des membres', group: 'Équipe' },
   { permission: 'staff.update', label: 'Modifier les membres', group: 'Équipe' },
   { permission: 'staff.suspend', label: 'Suspendre des membres', group: 'Équipe' },
+  { permission: 'staff.manager_invite', label: 'Inviter un gérant (compte utilisateur)', group: 'Équipe' },
   { permission: 'inventory.view', label: 'Voir les stocks', group: 'Stocks' },
   { permission: 'inventory.update', label: 'Ajuster les stocks', group: 'Stocks' },
   { permission: 'finance.view', label: 'Voir les finances', group: 'Finances' },
   { permission: 'finance.expenses.manage', label: 'Gérer les dépenses', group: 'Finances' },
   { permission: 'finance.reports.view', label: 'Voir les rapports financiers', group: 'Finances' },
+  { permission: 'finance.reports.advanced', label: 'Rapports de rentabilité avancés', group: 'Finances' },
   { permission: 'subscriptions.view', label: 'Voir l’abonnement', group: 'Abonnement' },
   { permission: 'subscriptions.manage', label: 'Gérer l’abonnement', group: 'Abonnement' },
   { permission: 'marketplace.manage', label: 'Gérer la boutique', group: 'Boutique' },
+  { permission: 'permissions.manage', label: 'Gérer les accès des membres', group: 'Administration' },
+  { permission: 'audit.view', label: 'Voir le journal d’audit', group: 'Administration' },
 ];
 
 export const PERMISSION_LABELS: Record<Permission, string> = Object.fromEntries(

@@ -52,7 +52,7 @@ function fixture(): HairyCutDatabase {
       },
     ],
     plans: [
-      { id: 'trial', name: 'Essai', description: '', monthlyPriceXof: 0, trialDays: 14, maxEstablishments: 1, maxStaff: 5, marketplaceEnabled: false, advancedReportsEnabled: false, visible: true, sortOrder: 0 },
+      { id: 'trial', name: 'Essai', description: '', monthlyPriceXof: 0, trialDays: 14, maxEstablishments: 1, maxStaff: 5, maxManagerAccounts: 1, marketplaceEnabled: false, advancedReportsEnabled: false, visible: true, sortOrder: 0 },
     ],
     paymentRequests: [],
     supportTickets: [],

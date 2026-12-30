@@ -1434,7 +1434,11 @@ export function updateSubscriptionPlan(
   return appendAudit(
     {
       ...db,
-      plans: db.plans.map((p) => (p.id === planId ? { ...p, ...patch } : p)),
+      plans: db.plans.map((p) =>
+        p.id === planId
+          ? { ...p, ...patch, version: (p.version ?? 1) + 1, updatedAt: new Date().toISOString() }
+          : p
+      ),
     },
     {
       actorName: 'Koffi Dominique',
