@@ -130,7 +130,7 @@ import {
 } from '../../domain/entitlements';
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
 import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
-import { computeForecast } from '../../domain/forecast';
+import { buildDailyRevenueSeries, computeForecast } from '../../domain/forecast';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -506,6 +506,11 @@ export function SalonDashboard({
   // Prévision d'activité de l'établissement (rapports avancés) : projection
   // des encaissements 7/30 jours selon la saisonnalité observée.
   const forecast = useMemo(() => computeForecast(db, establishment.id), [db, establishment.id]);
+  const dailyRevenueSeries = useMemo(
+    () => buildDailyRevenueSeries(db, establishment.id),
+    [db, establishment.id]
+  );
+  const dailyRevenueMaxXof = Math.max(1, ...dailyRevenueSeries.map((point) => point.amountXof));
 
   // Settings personalization form synced with active establishment
   const [setName, setSetName] = useState(establishment.name);
@@ -1057,6 +1062,27 @@ export function SalonDashboard({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto">
+          {db.platformSettings.announcement?.active && (
+            <div
+              className={`mb-5 rounded-xl border-[1.5px] px-4 py-3.5 ${
+                db.platformSettings.announcement.level === 'warning'
+                  ? 'border-warning bg-surface text-ink'
+                  : 'border-primary bg-surface text-ink'
+              }`}
+            >
+              <p className="text-sm">
+                <strong>
+                  {db.platformSettings.announcement.level === 'warning' ? '⚠️ ' : '📢 '}
+                  {db.platformSettings.announcement.title}
+                </strong>{' '}
+                <span className="text-ink">{db.platformSettings.announcement.message}</span>
+              </p>
+              <p className="text-[11px] text-muted mt-1">
+                Annonce de la plateforme HairyCut · mise à jour le{' '}
+                {formatDateTimeFr(db.platformSettings.announcement.updatedAt)}
+              </p>
+            </div>
+          )}
           {subscriptionGateBlocked && effectiveSubscription && (
             <div className="mb-5 rounded-xl border-[1.5px] border-danger bg-surface px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm">
@@ -1197,6 +1223,48 @@ export function SalonDashboard({
                             <p className="mt-1 font-mono font-bold tabular-nums">
                               {forecast.upcomingBookingsCount} · {formatXof(forecast.upcomingBookingsValueXof)}
                             </p>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <p className="text-xs font-bold uppercase tracking-wide text-muted">
+                              Encaissements quotidiens — 14 j réels puis 7 j de prévision
+                            </p>
+                            <p className="text-[11px] text-muted flex items-center gap-3">
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-2.5 h-2.5 rounded-sm bg-primary inline-block" /> Réel
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-2.5 h-2.5 rounded-sm bg-warning inline-block" /> Prévision
+                              </span>
+                            </p>
+                          </div>
+                          <div
+                            className="flex items-stretch gap-1 h-40 rounded-xl bg-surface px-3 pt-3 pb-2"
+                            role="img"
+                            aria-label={`Graphique des encaissements quotidiens : ${dailyRevenueSeries.filter((pt) => pt.kind === 'actual').reduce((sum, pt) => sum + pt.amountXof, 0)} XOF encaissés sur 14 jours, ${dailyRevenueSeries.filter((pt) => pt.kind === 'forecast').reduce((sum, pt) => sum + pt.amountXof, 0)} XOF prévus sur 7 jours`}
+                          >
+                            {dailyRevenueSeries.map((point) => (
+                              <div
+                                key={point.date}
+                                className="flex-1 min-w-0 flex flex-col items-center justify-end gap-1"
+                                title={`${point.label} · ${point.kind === 'actual' ? 'Encaissé' : 'Prévision'} : ${formatXof(point.amountXof)}`}
+                              >
+                                <div className="flex-1 w-full flex items-end">
+                                  <div
+                                    className={`w-full rounded-t-md ${
+                                      point.kind === 'actual' ? 'bg-primary' : 'bg-warning'
+                                    }`}
+                                    style={{
+                                      height: `${Math.max(2, Math.round((point.amountXof / dailyRevenueMaxXof) * 100))}%`,
+                                    }}
+                                  />
+                                </div>
+                                <span className="text-[9px] leading-none text-muted truncate w-full text-center">
+                                  {point.label}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         </div>
                         {forecast.quietWeekdays.length > 0 && (

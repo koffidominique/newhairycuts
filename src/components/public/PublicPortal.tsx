@@ -111,10 +111,23 @@ export function PublicPortal({
   const [tab, setTab] = useState<PublicTab>('home');
   const [selectedSalonId, setSelectedSalonId] = useState<string | null>(null);
   const [salonGallery, setSalonGallery] = useState<GalleryItemDto[]>([]);
+  const [galleryCategory, setGalleryCategory] = useState<string>('all');
+  const galleryCategories = useMemo(
+    () => ['all', ...Array.from(new Set(salonGallery.map((item) => item.category)))],
+    [salonGallery]
+  );
+  const filteredSalonGallery = useMemo(
+    () =>
+      galleryCategory === 'all'
+        ? salonGallery
+        : salonGallery.filter((item) => item.category === galleryCategory),
+    [salonGallery, galleryCategory]
+  );
 
   // Galerie vitrine publique du salon consulté (réalisations publiées).
   useEffect(() => {
     let cancelled = false;
+    setGalleryCategory('all');
     if (!selectedSalonId) {
       setSalonGallery([]);
       return;
@@ -1338,8 +1351,26 @@ export function PublicPortal({
                   <p className="text-sm text-ink mb-5">
                     Le savoir-faire de l'équipe en images — coupes, coiffures et modèles réalisés ici.
                   </p>
+                  {galleryCategories.length > 2 && (
+                    <div className="mb-5">
+                      <SegmentedControl
+                        value={galleryCategory}
+                        onChange={(value) => setGalleryCategory(value)}
+                        layoutId="gallery-category-filter"
+                        options={galleryCategories.map((category) => ({
+                          value: category,
+                          label: category === 'all' ? 'Toutes' : category,
+                        }))}
+                      />
+                    </div>
+                  )}
+                  {filteredSalonGallery.length === 0 ? (
+                    <p className="text-sm text-ink rounded-xl border border-line bg-surface px-4 py-3">
+                      Aucune réalisation dans cette catégorie pour le moment.
+                    </p>
+                  ) : (
                   <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                    {salonGallery.map((item) => (
+                    {filteredSalonGallery.map((item) => (
                       <ElevatedCard key={item.id} interactive={false} className="overflow-hidden">
                         <div className="aspect-[4/3] w-full relative">
                           <SafeImage src={item.imageUrl} alt={item.title} className="w-full h-full" />
@@ -1361,6 +1392,7 @@ export function PublicPortal({
                       </ElevatedCard>
                     ))}
                   </div>
+                  )}
                 </div>
               )}
 

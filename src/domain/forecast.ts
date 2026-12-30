@@ -49,6 +49,74 @@ function dateKeyOf(date: Date): string {
 
 const UPCOMING_BOOKING_STATUSES = new Set(['pending', 'confirmed', 'in_progress']);
 
+const WEEKDAY_SHORT_FR = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+
+/** Encaissements quotidiens (tickets soldés uniquement, montants réellement payés), clé = date UTC `YYYY-MM-DD`. */
+function dailyCollectedMap(db: HairyCutDatabase, establishmentId: string): Map<string, number> {
+  const daily = new Map<string, number>();
+  for (const ticket of db.tickets) {
+    if (ticket.establishmentId !== establishmentId || ticket.status !== 'paid') continue;
+    const key = (ticket.paidAt ?? ticket.createdAt).slice(0, 10);
+    const amount = ticket.payments.reduce((sum, p) => sum + p.amountXof, 0);
+    daily.set(key, (daily.get(key) ?? 0) + amount);
+  }
+  return daily;
+}
+
+export interface DailyRevenuePoint {
+  /** Date UTC `YYYY-MM-DD`. */
+  date: string;
+  /** Libellé court FR (jour de semaine + quantième). */
+  label: string;
+  amountXof: number;
+  kind: 'actual' | 'forecast';
+}
+
+/**
+ * Série quotidienne pour le graphique du Tableau de bord : encaissements
+ * réels des `actualDays` derniers jours (aujourd'hui inclus) puis
+ * prévision des `forecastDays` prochains jours (moyenne du jour de
+ * semaine sur 56 j, même méthode que `computeForecast`).
+ */
+export function buildDailyRevenueSeries(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  now: Date = new Date(),
+  actualDays = 14,
+  forecastDays = 7
+): DailyRevenuePoint[] {
+  const today = startOfUtcDay(now);
+  const dailyCollected = dailyCollectedMap(db, establishmentId);
+
+  const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
+  const weekdayCounts = [0, 0, 0, 0, 0, 0, 0];
+  for (let offset = -55; offset <= 0; offset += 1) {
+    const day = new Date(today.getTime() + offset * DAY_MS);
+    const weekday = day.getUTCDay();
+    weekdayTotals[weekday] += dailyCollected.get(dateKeyOf(day)) ?? 0;
+    weekdayCounts[weekday] += 1;
+  }
+  const weekdayAverages = weekdayTotals.map((total, i) => (weekdayCounts[i] > 0 ? total / weekdayCounts[i] : 0));
+
+  const labelOf = (day: Date): string => `${WEEKDAY_SHORT_FR[day.getUTCDay()]} ${day.getUTCDate()}`;
+  const points: DailyRevenuePoint[] = [];
+  for (let offset = -(actualDays - 1); offset <= 0; offset += 1) {
+    const day = new Date(today.getTime() + offset * DAY_MS);
+    const key = dateKeyOf(day);
+    points.push({ date: key, label: labelOf(day), amountXof: dailyCollected.get(key) ?? 0, kind: 'actual' });
+  }
+  for (let offset = 1; offset <= forecastDays; offset += 1) {
+    const day = new Date(today.getTime() + offset * DAY_MS);
+    points.push({
+      date: dateKeyOf(day),
+      label: labelOf(day),
+      amountXof: Math.round(weekdayAverages[day.getUTCDay()]),
+      kind: 'forecast',
+    });
+  }
+  return points;
+}
+
 export function computeForecast(
   db: HairyCutDatabase,
   establishmentId: string,
@@ -56,14 +124,7 @@ export function computeForecast(
 ): ForecastResult {
   const today = startOfUtcDay(now);
 
-  // Encaissements quotidiens (tickets soldés uniquement, montants réellement payés).
-  const dailyCollected = new Map<string, number>();
-  for (const ticket of db.tickets) {
-    if (ticket.establishmentId !== establishmentId || ticket.status !== 'paid') continue;
-    const key = (ticket.paidAt ?? ticket.createdAt).slice(0, 10);
-    const amount = ticket.payments.reduce((sum, p) => sum + p.amountXof, 0);
-    dailyCollected.set(key, (dailyCollected.get(key) ?? 0) + amount);
-  }
+  const dailyCollected = dailyCollectedMap(db, establishmentId);
 
   const sumRange = (fromOffsetDays: number, count: number): number => {
     let total = 0;

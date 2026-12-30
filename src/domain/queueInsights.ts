@@ -64,6 +64,56 @@ export function resolveQueueCustomerTier(
   return customer ? { customer, tier: getCustomerTier(customer) } : null;
 }
 
+export interface QueueSortableTicket {
+  priority?: boolean;
+  effectiveAt?: string | null;
+  checkedInAt?: string | null;
+  createdAt?: string | null;
+}
+
+function tierRank(tier: CustomerTier | null): number {
+  switch (tier) {
+    case 'VIP':
+      return 0;
+    case 'Fidèle':
+      return 1;
+    case 'Régulier':
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+/**
+ * Ordre d'appel des clientes présentes, aligné sur l'ordre serveur
+ * (temps effectif d'abord, puis priorité) avec le niveau de fidélité en
+ * départage : une cliente VIP/Fidèle passe devant à temps effectif égal,
+ * avant l'ancienneté d'arrivée. Le premier de cette liste est celui que
+ * le bouton « Appeler le prochain » appelle côté serveur.
+ */
+export function sortQueueWaiting<T extends QueueSortableTicket>(
+  tickets: T[],
+  tierOf: (ticket: T) => CustomerTier | null
+): T[] {
+  const effectiveOf = (t: T): string => t.effectiveAt ?? t.checkedInAt ?? t.createdAt ?? '';
+  return [...tickets].sort((a, b) => {
+    const ea = effectiveOf(a);
+    const eb = effectiveOf(b);
+    if (ea && eb && ea !== eb) return ea < eb ? -1 : 1;
+    if (!ea && eb) return 1;
+    if (ea && !eb) return -1;
+    const pa = a.priority === true ? 0 : 1;
+    const pb = b.priority === true ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ta = tierRank(tierOf(a));
+    const tb = tierRank(tierOf(b));
+    if (ta !== tb) return ta - tb;
+    const ca = a.createdAt ?? '';
+    const cb = b.createdAt ?? '';
+    return ca < cb ? -1 : ca > cb ? 1 : 0;
+  });
+}
+
 /**
  * Estimation du temps d'attente pour la personne en position `waitingAhead`
  * (nombre de clientes déjà en attente devant elle) : le salon sert en

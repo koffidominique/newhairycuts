@@ -23,6 +23,7 @@ import type {
   OrderStatus,
   PaymentEntry,
   PaymentMethod,
+  PlatformAnnouncement,
   ProductItem,
   ProductModerationStatus,
   SalonAudience,
@@ -2676,4 +2677,33 @@ export function updateStaffPermissionGrants(
       establishmentId: staff.establishmentId,
     }
   );
+}
+
+/**
+ * Annonce SuperAdmin affichée en bannière dans les tableaux de bord salon
+ * (ou `null` pour la retirer). Le titre/message sont bornés ; l'horodatage
+ * est posé ici. Aucun autre réglage n'est touché.
+ */
+export function updatePlatformAnnouncement(
+  db: HairyCutDatabase,
+  announcement: Omit<PlatformAnnouncement, 'updatedAt'> | null
+): HairyCutDatabase {
+  const { announcement: _previous, ...settingsWithoutAnnouncement } = db.platformSettings;
+  return {
+    ...db,
+    platformSettings: {
+      ...settingsWithoutAnnouncement,
+      ...(announcement
+        ? {
+            announcement: {
+              title: announcement.title.trim().slice(0, 120),
+              message: announcement.message.trim().slice(0, 500),
+              level: announcement.level === 'warning' ? 'warning' as const : 'info' as const,
+              active: announcement.active === true,
+              updatedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
+    },
+  };
 }

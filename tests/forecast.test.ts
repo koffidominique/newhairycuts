@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeForecast } from '../src/domain/forecast';
+import { buildDailyRevenueSeries, computeForecast } from '../src/domain/forecast';
 import type { HairyCutDatabase } from '../src/types/domain';
 
 const NOW = new Date('2026-03-31T12:00:00Z'); // mardi 31 mars 2026 (UTC)
@@ -113,5 +113,33 @@ describe('Prévision d’activité (computeForecast)', () => {
     const forecast = computeForecast(dbWith([], bookings), 'est_1', NOW);
     expect(forecast.upcomingBookingsCount).toBe(2);
     expect(forecast.upcomingBookingsValueXof).toBe(24_000);
+  });
+});
+
+describe('Série quotidienne du graphique (buildDailyRevenueSeries)', () => {
+  it('14 jours réels puis 7 jours de prévision, montants et libellés', () => {
+    const tickets: unknown[] = [];
+    for (let offset = -13; offset <= 0; offset += 1) tickets.push(paidTicket(`d_${offset}`, offset, 8_000));
+    const series = buildDailyRevenueSeries(dbWith(tickets), 'est_1', NOW);
+    expect(series).toHaveLength(21);
+    expect(series.slice(0, 14).every((pt) => pt.kind === 'actual' && pt.amountXof === 8_000)).toBe(true);
+    expect(series[13].date).toBe('2026-03-31'); // aujourd'hui inclus dans les réels
+    expect(series[14].kind).toBe('forecast');
+    expect(series[20].date).toBe('2026-04-07');
+    // Prévision : moyenne du jour de semaine sur 56 j (ici 8 samedis récents
+    // à 8 000 et 6 autres occurrences à 0 sur la fenêtre selon le jour).
+    expect(series.slice(14).every((pt) => pt.amountXof >= 0)).toBe(true);
+    expect(series[13].label).toContain('31');
+  });
+
+  it('aucune donnée : réels à zéro, prévision à zéro', () => {
+    const series = buildDailyRevenueSeries(dbWith([]), 'est_1', NOW, 3, 2);
+    expect(series.map((pt) => [pt.kind, pt.amountXof])).toEqual([
+      ['actual', 0],
+      ['actual', 0],
+      ['actual', 0],
+      ['forecast', 0],
+      ['forecast', 0],
+    ]);
   });
 });
