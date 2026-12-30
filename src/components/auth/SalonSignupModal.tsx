@@ -6,23 +6,21 @@ import {
   ModalDialog,
   MotionButton,
 } from '../ui/MotionPrimitives';
-import type { HairyCutDatabase } from '../../types/domain';
-import { registerNewSalonOwner } from '../../services/hairycutStore';
+import { describeAuthError, registerSalonOwnerApplication } from '../../services/userAuthClient';
 
 interface SalonSignupModalProps {
   open: boolean;
   onClose: () => void;
-  db: HairyCutDatabase;
-  onSuccess: (nextDb: HairyCutDatabase, newEstId: string, newOwnerStaffId: string) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  /** Appele apres envoi reussi avec le jeton de session du compte cree (suivi de demande). */
+  onSubmitted?: (token: string | null) => void;
 }
 
 export function SalonSignupModal({
   open,
   onClose,
-  db,
-  onSuccess,
   onNotify,
+  onSubmitted,
 }: SalonSignupModalProps) {
   const [orgName, setOrgName] = useState('');
   const [salonName, setSalonName] = useState('');
@@ -32,37 +30,59 @@ export function SalonSignupModal({
   const [commune, setCommune] = useState('Cocody');
   const [address, setAddress] = useState('');
   const [seatCount, setSeatCount] = useState(4);
-  const [pin, setPin] = useState('1234');
-  const [accepted, setAccepted] = useState(true);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [accepted, setAccepted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!accepted) {
       onNotify('Veuillez accepter les conditions d’utilisation.', 'error');
       return;
     }
+    if (password.length < 8) {
+      onNotify('Le mot de passe du compte doit contenir au moins 8 caractères.', 'error');
+      return;
+    }
+    if (password !== confirmPassword) {
+      onNotify('Les mots de passe ne correspondent pas.', 'error');
+      return;
+    }
+    setSubmitting(true);
     try {
-      const res = registerNewSalonOwner(db, {
+      const res = await registerSalonOwnerApplication({
         organizationName: orgName,
         salonName,
-        ownerName,
-        ownerEmail,
+        ownerFullName: ownerName,
+        email: ownerEmail,
         phone,
         commune,
         address,
-        seatCount,
-        pin,
+        password,
       });
-      onSuccess(res.db, res.establishmentId, res.ownerStaffId);
+      if (!res.ok) {
+        onNotify(describeAuthError(res.reason), 'error');
+        return;
+      }
       setOrgName('');
       setSalonName('');
       setOwnerName('');
       setOwnerEmail('');
       setAddress('');
+      setPassword('');
+      setConfirmPassword('');
+      setAccepted(false);
       onClose();
-      onNotify(`Bienvenue ! Complétez les 3 étapes de configuration pour ${salonName}.`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erreur lors de l’inscription.', 'error');
+      onNotify(
+        'Demande envoyée ! Votre salon sera activé après validation par le Webmaster. Suivez son statut dans « Mon compte ».',
+        'success'
+      );
+      onSubmitted?.(res.token ?? null);
+    } catch {
+      onNotify('Service d’inscription indisponible. Vérifiez votre connexion puis réessayez.', 'error');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -71,7 +91,7 @@ export function SalonSignupModal({
       open={open}
       onClose={onClose}
       title="Créer mon salon sur HairyCut"
-      subtitle="Essai gratuit 14 jours · Isolation multi-tenant immédiate · Devise XOF"
+      subtitle="Validation par le Webmaster avant activation · Essai gratuit 14 jours après approbation · Devise XOF"
       maxWidth="max-w-xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -152,33 +172,51 @@ export function SalonSignupModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2">
-            <label className={LABEL_CLASS}>Adresse complète</label>
+        <div>
+          <label className={LABEL_CLASS}>Adresse complète</label>
+          <input
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Boulevard principal, repère..."
+            required
+            className={INPUT_CLASS}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={LABEL_CLASS}>Mot de passe du compte</label>
             <input
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="Boulevard principal, repère..."
+              type="password"
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimum 8 caractères"
+              autoComplete="new-password"
               required
               className={INPUT_CLASS}
             />
           </div>
           <div>
-            <label className={LABEL_CLASS}>PIN opérateur (4 chiffres)</label>
+            <label className={LABEL_CLASS}>Confirmer le mot de passe</label>
             <input
               type="password"
-              inputMode="numeric"
-              minLength={4}
-              maxLength={6}
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Répéter le mot de passe"
+              autoComplete="new-password"
               required
-              className={`${INPUT_CLASS} font-mono text-center tracking-widest`}
+              className={INPUT_CLASS}
             />
           </div>
         </div>
+        <p className="text-[11px] leading-relaxed text-black dark:text-white">
+          Après validation par le Webmaster, vous configurerez votre salon en 3 étapes
+          (informations, services et équipe). Aucun accès au tableau de bord n’est ouvert avant approbation.
+        </p>
 
-        <label className="flex items-center gap-2.5 text-xs text-[#52525B] dark:text-[#A1A1AA] cursor-pointer pt-1">
+        <label className="flex items-center gap-2.5 text-xs text-black dark:text-white cursor-pointer pt-1">
           <input
             type="checkbox"
             checked={accepted}
@@ -193,9 +231,9 @@ export function SalonSignupModal({
           <MotionButton type="button" variant="secondary" onClick={onClose}>
             Annuler
           </MotionButton>
-          <MotionButton type="submit" variant="accent">
+          <MotionButton type="submit" variant="accent" disabled={submitting}>
             <Store className="w-4 h-4" />
-            Lancer mon salon
+            {submitting ? 'Envoi de la demande…' : 'Soumettre ma demande'}
             <CheckCircle2 className="w-4 h-4" />
           </MotionButton>
         </div>

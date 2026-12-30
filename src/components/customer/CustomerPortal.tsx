@@ -22,6 +22,7 @@ import {
   SafeImage,
   SegmentedControl,
 } from '../ui/MotionPrimitives';
+import { InternalChat } from '../shared/InternalChat';
 import {
   computeMarketplacePrice,
   getEffectiveCustomerPreferences,
@@ -31,14 +32,20 @@ import {
   updateCustomerPreferences,
 } from '../../services/hairycutStore';
 import { BrandLogo } from '../shared/BrandLogo';
+import { updateBookingStatusViaApi } from '../../services/tenantApiClient';
 
 interface CustomerPortalProps {
   db: HairyCutDatabase;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNavigateUniverse: (universe: AppUniverse) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  onOpenAccount?: () => void;
+  accountLabel?: string;
   darkMode: boolean;
   onToggleTheme: () => void;
+  /** Si présent, l'annulation de réservation passe par l'API serveur. */
+  userToken?: string | null;
+  onServerSynced?: () => void | Promise<void>;
 }
 
 const ORDER_STATUS_FR: Record<string, string> = {
@@ -66,11 +73,16 @@ export function CustomerPortal({
   onUpdateDb,
   onNavigateUniverse,
   onNotify,
+  onOpenAccount,
+  accountLabel,
   darkMode,
   onToggleTheme,
+  userToken,
+  onServerSynced,
 }: CustomerPortalProps) {
   const prefs = getEffectiveCustomerPreferences(db);
-  const [section, setSection] = useState<'bookings' | 'orders' | 'favorites' | 'loyalty' | 'profile'>('bookings');
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [section, setSection] = useState<'bookings' | 'orders' | 'favorites' | 'loyalty' | 'messages' | 'profile'>('bookings');
 
   const [fullName, setFullName] = useState(prefs.fullName);
   const [phone, setPhone] = useState(prefs.phone);
@@ -89,12 +101,22 @@ export function CustomerPortal({
   const favProducts = db.products.filter((p) => prefs.favoriteProductIds.includes(p.id));
   const markupPercent = db.platformSettings.marketplaceCommissionRate;
 
-  function handleCancelBooking(id: string) {
+  async function handleCancelBooking(id: string) {
+    if (cancelBusy) return;
+    setCancelBusy(true);
     try {
+      if (userToken) {
+        await updateBookingStatusViaApi(userToken, id, 'cancelled');
+        onNotify('Réservation annulée.', 'info');
+        await onServerSynced?.();
+        return;
+      }
       onUpdateDb(updateBookingStatus(db, id, 'cancelled', prefs.fullName));
       onNotify('Réservation annulée.', 'info');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setCancelBusy(false);
     }
   }
 
@@ -105,8 +127,8 @@ export function CustomerPortal({
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-black text-[#0A0A0A] dark:text-white">
-      <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur border-b-[1.5px] border-[#E4E4E7] dark:border-[#27272A]">
+    <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white">
+      <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-black/95 backdrop-blur border-b-[1.5px] border-black dark:border-white">
         <div className="max-w-6xl mx-auto h-full px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <MotionButton variant="ghost" size="sm" onClick={() => onNavigateUniverse('public')}>
@@ -114,7 +136,7 @@ export function CustomerPortal({
               Accueil
             </MotionButton>
             <BrandLogo size="sm" />
-            <span className="hidden sm:inline text-xs font-medium text-[#71717A] whitespace-nowrap">
+            <span className="hidden sm:inline text-xs font-medium text-black whitespace-nowrap">
               · Espace Client
             </span>
           </div>
@@ -122,6 +144,12 @@ export function CustomerPortal({
             <MotionButton variant="secondary" size="sm" onClick={onToggleTheme}>
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </MotionButton>
+            {onOpenAccount && (
+              <MotionButton variant="ghost" size="sm" onClick={onOpenAccount}>
+                <User className="w-4 h-4" />
+                {accountLabel ?? 'Compte'}
+              </MotionButton>
+            )}
             <MotionButton size="sm" onClick={() => onNavigateUniverse('salon')}>
               Espace Pro
             </MotionButton>
@@ -132,7 +160,7 @@ export function CustomerPortal({
       <main className="max-w-6xl mx-auto px-6 py-10">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
           <div>
-            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="text-xs text-black dark:text-white">
               {prefs.fullName} · {prefs.phone}
             </p>
             <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Mon espace personnel</h1>
@@ -147,6 +175,7 @@ export function CustomerPortal({
                 { value: 'orders', label: `Achats (${myOrders.length})` },
                 { value: 'favorites', label: `Favoris (${favSalons.length + favProducts.length})` },
                 { value: 'loyalty', label: 'Fidélité' },
+                { value: 'messages', label: 'Messages' },
                 { value: 'profile', label: 'Profil' },
               ]}
             />
@@ -158,7 +187,7 @@ export function CustomerPortal({
             <div className="space-y-4">
               {myBookings.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-10 text-center">
-                  <Calendar className="w-8 h-8 mx-auto text-[#71717A] mb-2" />
+                  <Calendar className="w-8 h-8 mx-auto text-black mb-2" />
                   <p className="text-sm font-medium">Aucune réservation enregistrée.</p>
                 </ElevatedCard>
               ) : (
@@ -167,11 +196,11 @@ export function CustomerPortal({
                   return (
                     <ElevatedCard key={b.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <p className="text-xs text-black dark:text-white">
                           {b.reference} · {est?.name ?? 'Salon'} · {BOOKING_STATUS_FR[b.status]}
                         </p>
                         <h3 className="mt-1 text-base font-bold">{b.serviceName}</h3>
-                        <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <p className="mt-1 text-xs text-black dark:text-white">
                           {b.date} de {b.startTime} à {b.endTime} · Coiffeur : {b.stylistName}
                         </p>
                       </div>
@@ -194,15 +223,15 @@ export function CustomerPortal({
             <div className="space-y-5">
               {myOrders.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-10 text-center">
-                  <Package className="w-8 h-8 mx-auto text-[#71717A] mb-2" />
+                  <Package className="w-8 h-8 mx-auto text-black mb-2" />
                   <p className="text-sm font-medium">Aucun achat boutique pour le moment.</p>
                 </ElevatedCard>
               ) : (
                 myOrders.map((ord) => (
                   <ElevatedCard key={ord.id} interactive={false} className="p-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E4E7] dark:border-[#27272A]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-black dark:border-white">
                       <div>
-                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <p className="text-xs text-black dark:text-white">
                           {ord.reference} · {formatDateTimeFr(ord.createdAt)} ·{' '}
                           {ord.fulfillmentMode === 'pickup' ? 'Retrait en salon' : 'Livraison coordonnée'}
                         </p>
@@ -219,11 +248,11 @@ export function CustomerPortal({
                       {ord.subOrders.map((sub) => (
                         <div
                           key={sub.id}
-                          className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A]"
+                          className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white"
                         >
-                          <div className="flex items-center justify-between text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <div className="flex items-center justify-between text-xs text-black dark:text-white">
                             <span className="font-mono font-semibold">{sub.reference}</span>
-                            <span className="font-semibold text-[#0070F3] dark:text-[#3291FF]">
+                            <span className="font-semibold text-black dark:text-white">
                               {ORDER_STATUS_FR[sub.status]}
                             </span>
                           </div>
@@ -231,7 +260,7 @@ export function CustomerPortal({
                             <Package className="w-3.5 h-3.5" />
                             {sub.establishmentName}
                           </p>
-                          <ul className="mt-2 space-y-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <ul className="mt-2 space-y-1 text-xs text-black dark:text-white">
                             {sub.items.map((it) => (
                               <li key={it.productId} className="flex justify-between">
                                 <span>
@@ -254,23 +283,23 @@ export function CustomerPortal({
             <div className="space-y-8">
               <div className="space-y-3">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Store className="w-4 h-4 text-[#0070F3]" />
+                  <Store className="w-4 h-4 text-black" />
                   Salons favoris ({favSalons.length})
                 </h2>
                 {favSalons.length === 0 ? (
-                  <p className="text-xs text-[#71717A]">
+                  <p className="text-xs text-black">
                     Ajoutez un salon en favori depuis la page Salons pour le retrouver ici.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {favSalons.map((salon) => (
                       <ElevatedCard key={salon.id} className="p-4 flex items-center gap-4">
-                        <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-[#F4F4F5] dark:bg-[#141414]">
+                        <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-white dark:bg-black">
                           <SafeImage src={salon.imageUrl} alt={salon.name} className="w-full h-full" />
                         </div>
                         <div className="flex-1 min-w-0">
                           <h3 className="font-bold text-sm truncate">{salon.name}</h3>
-                          <p className="text-xs text-[#71717A]">{salon.commune} · {salon.phone}</p>
+                          <p className="text-xs text-black">{salon.commune} · {salon.phone}</p>
                         </div>
                         <button
                           type="button"
@@ -278,7 +307,7 @@ export function CustomerPortal({
                             onUpdateDb(toggleFavoriteSalon(db, salon.id));
                             onNotify('Retiré des favoris.', 'info');
                           }}
-                          className="p-2 text-[#E11D48] cursor-pointer"
+                          className="p-2 text-black cursor-pointer"
                           aria-label="Retirer des favoris"
                         >
                           <Heart className="w-4 h-4 fill-current" />
@@ -291,11 +320,11 @@ export function CustomerPortal({
 
               <div className="space-y-3">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Heart className="w-4 h-4 text-[#E11D48]" />
+                  <Heart className="w-4 h-4 text-black" />
                   Produits favoris ({favProducts.length})
                 </h2>
                 {favProducts.length === 0 ? (
-                  <p className="text-xs text-[#71717A]">
+                  <p className="text-xs text-black">
                     Ajoutez des soins et produits en favori depuis la Boutique.
                   </p>
                 ) : (
@@ -307,12 +336,12 @@ export function CustomerPortal({
                       ).publicPriceXof;
                       return (
                         <ElevatedCard key={prod.id} className="p-4 flex items-center gap-4">
-                          <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-[#F4F4F5] dark:bg-[#141414]">
+                          <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-white dark:bg-black">
                             <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <h3 className="font-bold text-sm truncate">{prod.name}</h3>
-                            <p className="font-mono font-semibold text-xs text-[#0070F3]">{formatXof(pub)}</p>
+                            <p className="font-mono font-semibold text-xs text-black">{formatXof(pub)}</p>
                           </div>
                           <button
                             type="button"
@@ -320,7 +349,7 @@ export function CustomerPortal({
                               onUpdateDb(toggleFavoriteProduct(db, prod.id));
                               onNotify('Retiré des favoris.', 'info');
                             }}
-                            className="p-2 text-[#E11D48] cursor-pointer"
+                            className="p-2 text-black cursor-pointer"
                             aria-label="Retirer des favoris"
                           >
                             <Heart className="w-4 h-4 fill-current" />
@@ -337,20 +366,20 @@ export function CustomerPortal({
           {section === 'loyalty' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <ElevatedCard className="p-6">
-                <Award className="w-6 h-6 text-[#0070F3] mb-3" />
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Points fidélité cumulés</p>
+                <Award className="w-6 h-6 text-black mb-3" />
+                <p className="text-xs text-black dark:text-white">Points fidélité cumulés</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {clientProfile?.loyaltyPoints ?? 0} pts
                 </p>
               </ElevatedCard>
               <ElevatedCard className="p-6">
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Visites enregistrées</p>
+                <p className="text-xs text-black dark:text-white">Visites enregistrées</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {clientProfile?.totalVisits ?? 0}
                 </p>
               </ElevatedCard>
               <ElevatedCard className="p-6">
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Dépenses cumulées</p>
+                <p className="text-xs text-black dark:text-white">Dépenses cumulées</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {formatXof(clientProfile?.totalSpentXof ?? 0)}
                 </p>
@@ -358,13 +387,32 @@ export function CustomerPortal({
             </div>
           )}
 
+          {section === 'messages' && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-lg font-bold">Messagerie</h2>
+                <p className="text-xs text-black dark:text-white">
+                  Discutez avec un salon partenaire ou avec l’équipe HairyCut.
+                </p>
+              </div>
+              <InternalChat
+                variant="customer"
+                authToken={userToken ?? null}
+                establishments={db.establishments
+                  .filter((e) => e.isPublished)
+                  .map((e) => ({ id: e.id, name: e.name }))}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+
           {section === 'profile' && (
             <ElevatedCard interactive={false} className="p-6 max-w-xl space-y-4">
               <div className="flex items-center gap-2.5">
-                <User className="w-5 h-5 text-[#0070F3]" />
+                <User className="w-5 h-5 text-black" />
                 <div>
                   <h2 className="text-lg font-bold">Informations personnelles</h2>
-                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="text-xs text-black dark:text-white">
                     Pré-remplissent automatiquement vos réservations et commandes boutique.
                   </p>
                 </div>

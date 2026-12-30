@@ -7,6 +7,7 @@ import {
   Scissors,
   Users,
   UserCheck,
+  ListOrdered,
   Package,
   Wallet,
   Store,
@@ -18,6 +19,7 @@ import {
   Sun,
   Moon,
   Bell,
+  MessageCircle,
   Lock,
   Plus,
   RotateCcw,
@@ -73,10 +75,37 @@ import {
   toggleServiceActive,
   updateEstablishmentProfile,
   updateProductItem,
+  collectPendingSettlementLocal,
+  createLocalSettlement,
+  isSubOrderPaid,
+  listLocalSettlements,
+  recordSubOrderPaymentLocal,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
 } from '../../services/hairycutStore';
+import {
+  createSettlementViaApi,
+  createStaffViaApi,
+  createSubscriptionPaymentRequestViaApi,
+  fetchEstablishmentNotifications,
+  fetchChatUnreadCount,
+  fetchOrganizationInvoices,
+  fetchOrganizationSubscription,
+  sendMessageToWebmaster,
+  type SubscriptionInvoiceDto,
+  fetchSettlements,
+  markAllNotificationsReadViaApi,
+  recordSubOrderPaymentViaApi,
+  refundTicketViaApi,
+  unlockStaffPinViaApi,
+  updateSubOrderStatusViaApi,
+  verifyStaffPin as verifyStaffPinOnServer,
+  type OrganizationSubscriptionDto,
+  type SettlementDto,
+} from '../../services/tenantApiClient';
 import { SalonPosView } from './SalonPosView';
+import { InternalChat } from '../shared/InternalChat';
+import { SalonQueueView } from './SalonQueueView';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
 import { SalonOnboardingWizard } from './SalonOnboardingWizard';
@@ -92,6 +121,14 @@ interface SalonDashboardProps {
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
   darkMode: boolean;
   onToggleTheme: () => void;
+  /** Etablissements accessibles a la session connectee (vide/non fourni = mode local libre). */
+  allowedEstablishmentIds?: string[];
+  /** Email du compte connecte par mot de passe (session serveur), si applicable. */
+  connectedAccountLabel?: string;
+  onLogoutAccount?: () => void;
+  /** Jeton de session utilisateur : si present, PIN et onboarding passent par les API serveur. */
+  userToken?: string | null;
+  onRefreshServerState?: () => void | Promise<void>;
 }
 
 const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -99,12 +136,14 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'pos', label: 'Sièges & Caisse', icon: CreditCard },
   { id: 'tickets', label: 'Tickets', icon: Receipt },
   { id: 'calendar', label: 'Booking & RDV', icon: Calendar },
+  { id: 'queue', label: "File d'attente", icon: ListOrdered },
   { id: 'services', label: 'Prestations', icon: Scissors },
   { id: 'customers', label: 'Clients', icon: Users },
   { id: 'team', label: 'Équipe', icon: UserCheck },
   { id: 'inventory', label: 'Stocks', icon: Package },
   { id: 'finance', label: 'Finances & Clôture', icon: Wallet },
   { id: 'boutique', label: 'Boutique & Ventes', icon: Store },
+  { id: 'chat', label: 'Messagerie', icon: MessageCircle },
   { id: 'onboarding', label: 'Configuration (3 étapes)', icon: CheckSquare },
   { id: 'settings', label: 'Paramètres & Plan', icon: Settings },
 ];
@@ -119,6 +158,11 @@ export function SalonDashboard({
   onNotify,
   darkMode,
   onToggleTheme,
+  allowedEstablishmentIds,
+  connectedAccountLabel,
+  onLogoutAccount,
+  userToken,
+  onRefreshServerState,
 }: SalonDashboardProps) {
   const [section, setSection] = useState<SalonNavSection>(initialSection ?? 'overview');
   const [period, setPeriod] = useState<'all' | 'today' | '7d' | '30d'>('all');
@@ -127,6 +171,101 @@ export function SalonDashboard({
     initialEstId ?? db.establishments[0]?.id ?? 'est_cocody'
   );
   const [activeOperatorId, setActiveOperatorId] = useState<string>(initialOperatorId ?? 'stf_1');
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [serverSettlements, setServerSettlements] = useState<SettlementDto[]>([]);
+  const [serverSubscription, setServerSubscription] = useState<OrganizationSubscriptionDto | null>(null);
+  const [subRequestBusy, setSubRequestBusy] = useState(false);
+  const [serverNotifications, setServerNotifications] = useState<import('../../types/domain').AppNotification[]>([]);
+  const [notifBusy, setNotifBusy] = useState(false);
+  const [serverInvoices, setServerInvoices] = useState<SubscriptionInvoiceDto[]>([]);
+  const [webMsgSubject, setWebMsgSubject] = useState('');
+  const [webMsgBody, setWebMsgBody] = useState('');
+  const [webMsgBusy, setWebMsgBusy] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+
+  useEffect(() => {
+    if (!userToken) return;
+    let cancelled = false;
+    const refresh = () => {
+      fetchChatUnreadCount(userToken)
+        .then((res) => {
+          if (!cancelled) setChatUnread(res.total);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = setInterval(refresh, 25000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [userToken, section]);
+
+  useEffect(() => {
+    if (!userToken) return;
+    const activeEst = db.establishments.find((e) => e.id === activeEstId) ?? db.establishments[0];
+    const organizationId = activeEst?.organizationId;
+    if (!organizationId) return;
+    let cancelled = false;
+    fetchOrganizationSubscription(userToken, organizationId)
+      .then((res) => {
+        if (!cancelled) setServerSubscription(res.subscription);
+      })
+      .catch(() => {
+        if (!cancelled) setServerSubscription(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userToken, activeEstId, db.organizations]);
+
+  useEffect(() => {
+    if (!userToken) return;
+    const activeEst = db.establishments.find((e) => e.id === activeEstId) ?? db.establishments[0];
+    const organizationId = activeEst?.organizationId;
+    if (!organizationId) return;
+    let cancelled = false;
+    fetchOrganizationInvoices(userToken, organizationId)
+      .then((res) => {
+        if (!cancelled) setServerInvoices(res.invoices);
+      })
+      .catch(() => {
+        if (!cancelled) setServerInvoices([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userToken, activeEstId, db.organizations, db.paymentRequests.length]);
+
+  useEffect(() => {
+    if (!userToken) return;
+    let cancelled = false;
+    fetchEstablishmentNotifications(userToken, activeEstId)
+      .then((res) => {
+        if (!cancelled) setServerNotifications(res.notifications);
+      })
+      .catch(() => {
+        if (!cancelled) setServerNotifications([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userToken, activeEstId, db.notifications.length]);
+
+  useEffect(() => {
+    if (!userToken || section !== 'boutique') return;
+    let cancelled = false;
+    fetchSettlements(userToken, activeEstId)
+      .then((res) => {
+        if (!cancelled) setServerSettlements(res.settlements);
+      })
+      .catch(() => {
+        if (!cancelled) setServerSettlements([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userToken, section, activeEstId]);
 
   useEffect(() => {
     if (initialSection) {
@@ -201,10 +340,44 @@ export function SalonDashboard({
   const [estPhone, setEstPhone] = useState('+225 07 ');
   const [estSeats, setEstSeats] = useState(4);
 
+  const allowedEstablishments =
+    allowedEstablishmentIds && allowedEstablishmentIds.length > 0
+      ? db.establishments.filter((e) => allowedEstablishmentIds.includes(e.id))
+      : db.establishments;
   const establishment =
-    db.establishments.find((e) => e.id === activeEstId) ?? db.establishments[0];
+    allowedEstablishments.find((e) => e.id === activeEstId) ??
+    allowedEstablishments[0] ??
+    db.establishments[0];
   const organization = db.organizations.find((o) => o.id === establishment.organizationId);
   const currentPlan = db.plans.find((p) => p.id === organization?.subscriptionPlanId);
+  const effectiveSubscription = useMemo(() => {
+    if (serverSubscription) {
+      return {
+        status: serverSubscription.effectiveStatus,
+        renewsAt: serverSubscription.renewsAt,
+        graceEndsAt: serverSubscription.graceEndsAt,
+        daysRemaining: serverSubscription.daysRemaining,
+        isBlocked: serverSubscription.isBlocked,
+      };
+    }
+    if (!organization) return null;
+    const renewsAt = new Date(organization.subscriptionRenewsAt);
+    const graceEndsAt = new Date(renewsAt.getTime() + (organization.gracePeriodDays || 0) * 86400_000);
+    const daysRemaining = Math.ceil((renewsAt.getTime() - Date.now()) / 86400_000);
+    let status = organization.subscriptionStatus;
+    if (organization.status === 'suspended' || status === 'suspended') status = 'suspended';
+    else if (Date.now() > graceEndsAt.getTime()) status = 'expired';
+    else if (Date.now() > renewsAt.getTime()) status = 'past_due';
+    return {
+      status,
+      renewsAt: organization.subscriptionRenewsAt,
+      graceEndsAt: graceEndsAt.toISOString(),
+      daysRemaining,
+      isBlocked: status === 'expired' || status === 'suspended' || status === 'cancelled',
+    };
+  }, [organization, serverSubscription]);
+  const subscriptionBlocked = Boolean(effectiveSubscription?.isBlocked);
+  const subscriptionGateBlocked = Boolean(userToken) && subscriptionBlocked && Boolean(serverSubscription);
 
   // Settings personalization form synced with active establishment
   const [setName, setSetName] = useState(establishment.name);
@@ -269,9 +442,10 @@ export function SalonDashboard({
   const estProducts = db.products.filter((p) => p.establishmentId === establishment.id);
   const estMovements = db.inventoryMovements.filter((m) => m.establishmentId === establishment.id);
   const estExpenses = db.expenses.filter((e) => e.establishmentId === establishment.id);
-  const estNotifs = db.notifications.filter(
+  const localNotifs = db.notifications.filter(
     (n) => n.target === 'salon' && (!n.establishmentId || n.establishmentId === establishment.id)
   );
+  const estNotifs = serverNotifications.length > 0 ? serverNotifications : localNotifs;
   const unreadNotifs = estNotifs.filter((n) => n.status === 'unread').length;
 
   const vendorSubOrders = useMemo(() => {
@@ -281,6 +455,15 @@ export function SalonDashboard({
         .map((sub) => ({ order: o, sub }))
     );
   }, [db.orders, establishment.id]);
+
+  const pendingSettlement = useMemo(
+    () => collectPendingSettlementLocal(db, establishment.id),
+    [db, establishment.id]
+  );
+  const localSettlements = useMemo(
+    () => listLocalSettlements(db, establishment.id),
+    [db, establishment.id]
+  );
 
   // Real KPIs filtered by period (billed vs collected strictly separated)
   const filteredTickets = useMemo(() => {
@@ -359,11 +542,25 @@ export function SalonDashboard({
     onNotify('Contexte établissement basculé (isolation multi-tenant active).', 'info');
   }
 
-  function handleVerifyPin(e: React.FormEvent) {
+  async function handleVerifyPin(e: React.FormEvent) {
     e.preventDefault();
-    const res = verifyOperatorPin(db, pinTargetStaffId, pinInput);
-    onUpdateDb(res.db);
+    const pin = pinInput;
     setPinInput('');
+    if (userToken) {
+      try {
+        const res = await verifyStaffPinOnServer(userToken, establishment.id, pinTargetStaffId, pin);
+        setActiveOperatorId(res.staff.id);
+        setPinModalOpen(false);
+        onNotify(`Session ouverte : ${res.staff.fullName} (PIN vérifié côté serveur)`, 'success');
+        await onRefreshServerState?.();
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'PIN incorrect.', 'error');
+        await onRefreshServerState?.();
+      }
+      return;
+    }
+    const res = verifyOperatorPin(db, pinTargetStaffId, pin);
+    onUpdateDb(res.db);
     if (res.ok && res.staff) {
       setActiveOperatorId(res.staff.id);
       setPinModalOpen(false);
@@ -373,7 +570,7 @@ export function SalonDashboard({
     }
   }
 
-  function handleRefund(e: React.FormEvent) {
+  async function handleRefund(e: React.FormEvent) {
     e.preventDefault();
     if (!refundTargetId) return;
     if (!hasPermission(activeOperator.role, 'sales.refund')) {
@@ -381,12 +578,40 @@ export function SalonDashboard({
       return;
     }
     try {
+      if (userToken) {
+        await refundTicketViaApi(userToken, establishment.id, refundTargetId, refundReason);
+        setRefundTargetId(null);
+        setRefundReason('');
+        onNotify('Ticket remboursé et stocks restaurés avec mouvement.', 'success');
+        await onRefreshServerState?.();
+        return;
+      }
       onUpdateDb(refundTicket(db, refundTargetId, refundReason, activeOperator.fullName, activeOperator.role));
       setRefundTargetId(null);
       setRefundReason('');
       onNotify('Ticket remboursé et stocks restaurés avec mouvement.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    }
+  }
+
+  async function handleUnlockTeamPin(memberId: string, memberName: string) {
+    try {
+      if (userToken) {
+        await unlockStaffPinViaApi(userToken, establishment.id, memberId);
+        onNotify(`PIN déverrouillé pour ${memberName}`, 'success');
+        await onRefreshServerState?.();
+        return;
+      }
+      onUpdateDb({
+        ...db,
+        staff: db.staff.map((s) =>
+          s.id === memberId ? { ...s, pinLocked: false, failedPinAttempts: 0 } : s
+        ),
+      });
+      onNotify(`PIN déverrouillé pour ${memberName}`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur déblocage PIN.', 'error');
     }
   }
 
@@ -399,18 +624,77 @@ export function SalonDashboard({
     });
   }
 
-  function handleAdvanceOrder(orderId: string, subId: string, status: OrderStatus) {
+  async function handleAdvanceOrder(orderId: string, subId: string, status: OrderStatus) {
+    if (orderBusy) return;
+    setOrderBusy(true);
     try {
+      if (userToken) {
+        await updateSubOrderStatusViaApi(userToken, orderId, subId, status);
+        onNotify(`Sous-commande passée à : ${status}`, 'success');
+        await onRefreshServerState?.();
+        return;
+      }
       onUpdateDb(updateVendorSubOrderStatus(db, orderId, subId, establishment.id, status, activeOperator.fullName));
       onNotify(`Sous-commande passée à : ${status}`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  async function handleRecordSubPayment(
+    orderId: string,
+    subId: string,
+    subReference: string,
+    method: 'cash' | 'wave'
+  ) {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      if (userToken) {
+        await recordSubOrderPaymentViaApi(userToken, orderId, subId, { method });
+        onNotify(`Encaissement ${subReference} enregistré (${method === 'cash' ? 'Espèces' : 'Wave'}).`, 'success');
+        await onRefreshServerState?.();
+        return;
+      }
+      onUpdateDb(
+        recordSubOrderPaymentLocal(db, orderId, subId, establishment.id, activeOperator.fullName, method)
+      );
+      onNotify(`Encaissement ${subReference} enregistré (${method === 'cash' ? 'Espèces' : 'Wave'}).`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  async function handleGenerateSettlement() {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      if (userToken) {
+        const { settlement } = await createSettlementViaApi(userToken, establishment.id);
+        onNotify(
+          `Règlement ${settlement.reference} généré : net vendeur ${formatXof(settlement.netPayableXof)}.`,
+          'success'
+        );
+        await onRefreshServerState?.();
+        return;
+      }
+      const created = createLocalSettlement(db, establishment.id, activeOperator.fullName);
+      onUpdateDb(created.db);
+      onNotify(`Règlement ${created.reference} généré : net vendeur ${formatXof(created.netPayableXof)}.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setOrderBusy(false);
     }
   }
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-5 flex items-center justify-between border-b border-[#E4E4E7] dark:border-[#27272A]">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-black dark:border-white">
         <button
           type="button"
           onClick={() => onNavigateUniverse('public')}
@@ -418,12 +702,12 @@ export function SalonDashboard({
         >
           <BrandLogo size="sm" />
         </button>
-        <span className="text-[10px] font-mono text-[#71717A]">PRO</span>
+        <span className="text-[10px] font-mono text-black">PRO</span>
       </div>
 
       {/* Establishment Switcher */}
-      <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A]">
-        <label className="text-[11px] font-medium text-[#71717A] block mb-1.5">
+      <div className="p-4 border-b border-black dark:border-white">
+        <label className="text-[11px] font-medium text-black block mb-1.5">
           Établissement actif
         </label>
         <select
@@ -431,13 +715,13 @@ export function SalonDashboard({
           onChange={(e) => handleSwitchEst(e.target.value)}
           className={`${INPUT_CLASS} py-2 text-xs font-semibold`}
         >
-          {db.establishments.map((e) => (
+          {allowedEstablishments.map((e) => (
             <option key={e.id} value={e.id}>
               {e.name}
             </option>
           ))}
         </select>
-        <p className="mt-1.5 text-[11px] text-[#71717A] truncate">
+        <p className="mt-1.5 text-[11px] text-black truncate">
           Plan : {currentPlan?.name ?? 'Essentiel'} · {organization?.subscriptionStatus}
         </p>
       </div>
@@ -457,35 +741,51 @@ export function SalonDashboard({
               }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer ${
                 active
-                  ? 'bg-[#0A0A0A] text-white dark:bg-white dark:text-[#0A0A0A] shadow-[0_4px_12px_rgba(0,0,0,0.18)]'
-                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:bg-[#F4F4F5] dark:hover:bg-[#18181B] hover:text-[#0A0A0A] dark:hover:text-white'
+                  ? 'bg-black text-white dark:bg-white dark:text-black shadow-[0_4px_12px_rgba(0,0,0,0.18)]'
+                  : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 hover:text-black dark:hover:text-white'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
+              {item.id === 'chat' && chatUnread > 0 && (
+                <span className="ml-auto shrink-0 min-w-5 h-5 px-1 rounded-full bg-black text-white dark:bg-white dark:text-black text-[11px] font-bold flex items-center justify-center">
+                  {chatUnread}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
       {/* Bottom operator & navigation switch */}
-      <div className="p-3 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2">
+      <div className="p-3 border-t border-black dark:border-white space-y-2">
         <button
           type="button"
           onClick={() => {
             setPinTargetStaffId(activeOperator.id);
             setPinModalOpen(true);
           }}
-          className="w-full p-2.5 rounded-lg bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A] text-left cursor-pointer hover:border-[#0A0A0A] dark:hover:border-white transition-colors"
+          className="w-full p-2.5 rounded-lg bg-white dark:bg-black border border-black dark:border-white text-left cursor-pointer hover:border-black dark:hover:border-white transition-colors"
         >
-          <div className="flex items-center justify-between text-[11px] text-[#71717A]">
+          <div className="flex items-center justify-between text-[11px] text-black">
             <span>{ESTABLISHMENT_ROLE_LABELS[activeOperator.role]}</span>
             <Lock className="w-3 h-3" />
           </div>
-          <p className="text-xs font-semibold text-[#0A0A0A] dark:text-white truncate mt-0.5">
+          <p className="text-xs font-semibold text-black dark:text-white truncate mt-0.5">
             {activeOperator.fullName}
           </p>
         </button>
+        {onLogoutAccount && (
+          <MotionButton
+            variant="ghost"
+            size="sm"
+            className="w-full text-xs"
+            title={connectedAccountLabel}
+            onClick={onLogoutAccount}
+          >
+            Déconnexion{connectedAccountLabel ? ` · ${connectedAccountLabel}` : ''}
+          </MotionButton>
+        )}
         <MotionButton
           variant="secondary"
           size="sm"
@@ -499,10 +799,39 @@ export function SalonDashboard({
     </div>
   );
 
+  if (subscriptionGateBlocked && effectiveSubscription) {
+    const gateStatus = effectiveSubscription.status;
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-white dark:bg-black">
+        <ElevatedCard interactive={false} className="max-w-md w-full p-6 text-center space-y-3">
+          <h2 className="text-lg font-bold">
+            {gateStatus === 'expired'
+              ? 'Abonnement expiré'
+              : gateStatus === 'suspended'
+                ? 'Organisation suspendue'
+                : 'Accès salon bloqué'}
+          </h2>
+          <p className="text-sm text-black dark:text-white">
+            {gateStatus === 'expired' &&
+              `L’essai ou l’abonnement de ${organization?.name ?? 'votre organisation'} a dépassé la période de grâce (fin le ${formatDateTimeFr(effectiveSubscription.graceEndsAt)}). Soumettez un paiement puis attendez la validation du Webmaster pour rouvrir l’accès.`}
+            {gateStatus === 'suspended' &&
+              `L’organisation ${organization?.name ?? ''} est suspendue par le Webmaster${organization?.suspensionReason ? ` (motif : ${organization.suspensionReason})` : ''}. Contactez le support pour régulariser.`}
+            {gateStatus === 'cancelled' && 'L’abonnement de votre organisation a été résilié. Contactez le support.'}
+          </p>
+          {onLogoutAccount && (
+            <MotionButton variant="secondary" size="sm" onClick={onLogoutAccount}>
+              Se déconnecter
+            </MotionButton>
+          )}
+        </ElevatedCard>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex bg-[#FAFAFA] dark:bg-black text-[#0A0A0A] dark:text-white">
+    <div className="min-h-screen flex bg-white dark:bg-black text-black dark:text-white">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-white dark:bg-[#0A0A0A] border-r-[1.5px] border-[#E4E4E7] dark:border-[#27272A] shadow-[4px_0_18px_rgba(0,0,0,0.04)]">
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-white dark:bg-black border-r-[1.5px] border-black dark:border-white shadow-[4px_0_18px_rgba(0,0,0,0.04)]">
         {sidebarContent}
       </aside>
 
@@ -517,18 +846,18 @@ export function SalonDashboard({
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur border-b-[1.5px] border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 bg-white/95 dark:bg-black/95 backdrop-blur border-b-[1.5px] border-black dark:border-white flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-[#D4D4D8] dark:border-[#3F3F46] cursor-pointer"
+              className="lg:hidden p-2 rounded-lg border border-black dark:border-white cursor-pointer"
               aria-label="Ouvrir le menu"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <p className="text-[11px] text-[#71717A] truncate">
+              <p className="text-[11px] text-black truncate">
                 {establishment.name} / {NAV_ITEMS.find((i) => i.id === section)?.label}
               </p>
               <h1 className="text-base sm:text-lg font-bold truncate">
@@ -596,36 +925,36 @@ export function SalonDashboard({
                 {/* KPI Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Encaissements réels</p>
-                    <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-[#0A0A0A] dark:text-white">
+                    <p className="text-xs text-black dark:text-white">Encaissements réels</p>
+                    <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-black dark:text-white">
                       {formatXof(collectedCash)}
                     </p>
-                    <p className="mt-1 text-xs text-[#71717A]">
+                    <p className="mt-1 text-xs text-black">
                       {paidTickets.length} tickets soldés · distinct du facturé
                     </p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">CA facturé</p>
+                    <p className="text-xs text-black dark:text-white">CA facturé</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {formatXof(billedRevenue)}
                     </p>
-                    <p className="mt-1 text-xs text-[#71717A]">
+                    <p className="mt-1 text-xs text-black">
                       Dépenses : {formatXof(totalExpenses)}
                     </p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('calendar')}>
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Rendez-vous du jour</p>
+                    <p className="text-xs text-black dark:text-white">Rendez-vous du jour</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {todayBookingsCount}
                     </p>
-                    <p className="mt-1 text-xs text-[#0070F3]">Voir le calendrier →</p>
+                    <p className="mt-1 text-xs text-black">Voir le calendrier →</p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('inventory')}>
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">Alertes stock faible</p>
+                    <p className="text-xs text-black dark:text-white">Alertes stock faible</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {lowStockCount}
                     </p>
-                    <p className="mt-1 text-xs text-[#D97706]">
+                    <p className="mt-1 text-xs text-black">
                       {lowStockCount > 0 ? 'Réapprovisionnement conseillé' : 'Niveaux optimaux'}
                     </p>
                   </ElevatedCard>
@@ -635,25 +964,25 @@ export function SalonDashboard({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <ElevatedCard interactive={false} className="lg:col-span-7 p-6">
                     <h2 className="text-base font-bold mb-1">Performance encaissements par coiffeur</h2>
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mb-5">
+                    <p className="text-xs text-black dark:text-white mb-5">
                       Montants encaissés en FCFA sur les tickets payés
                     </p>
                     <div className="h-64 w-full">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={chartData}>
-                          <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#27272A' : '#E4E4E7'} />
-                          <XAxis dataKey="name" stroke={darkMode ? '#A1A1AA' : '#52525B'} fontSize={12} />
-                          <YAxis stroke={darkMode ? '#A1A1AA' : '#52525B'} fontSize={12} />
+                          <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#FFFFFF' : '#000000'} />
+                          <XAxis dataKey="name" stroke={darkMode ? '#FFFFFF' : '#000000'} fontSize={12} />
+                          <YAxis stroke={darkMode ? '#FFFFFF' : '#000000'} fontSize={12} />
                           <Tooltip
                             formatter={(val) => formatXof(Number(val))}
                             contentStyle={{
-                              backgroundColor: darkMode ? '#0A0A0A' : '#FFFFFF',
-                              border: `1.5px solid ${darkMode ? '#3F3F46' : '#D4D4D8'}`,
+                              backgroundColor: darkMode ? '#000000' : '#FFFFFF',
+                              border: `1.5px solid ${darkMode ? '#FFFFFF' : '#000000'}`,
                               borderRadius: '10px',
                               fontSize: '12px',
                             }}
                           />
-                          <Bar dataKey="total" fill={darkMode ? '#3291FF' : '#0A0A0A'} radius={[6, 6, 0, 0]} />
+                          <Bar dataKey="total" fill={darkMode ? '#FFFFFF' : '#000000'} radius={[6, 6, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -670,13 +999,13 @@ export function SalonDashboard({
                       {estTickets.slice(0, 5).map((t) => (
                         <div
                           key={t.id}
-                          className="flex items-center justify-between gap-3 py-2.5 border-b border-[#E4E4E7] dark:border-[#27272A] last:border-0 text-sm"
+                          className="flex items-center justify-between gap-3 py-2.5 border-b border-black dark:border-white last:border-0 text-sm"
                         >
                           <div className="min-w-0">
                             <p className="font-semibold truncate">
                               {t.reference} · {t.customerName}
                             </p>
-                            <p className="text-xs text-[#71717A]">
+                            <p className="text-xs text-black">
                               {t.stylistName ?? 'Comptoir'} · {t.status}
                             </p>
                           </div>
@@ -699,6 +1028,8 @@ export function SalonDashboard({
                 operatorRole={activeOperator.role}
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
+                authToken={userToken ?? null}
+                onServerSynced={onRefreshServerState}
               />
             )}
 
@@ -706,7 +1037,7 @@ export function SalonDashboard({
               <ElevatedCard interactive={false} className="overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
-                    <thead className="bg-[#F4F4F5] dark:bg-[#141414] text-left text-xs text-[#52525B] dark:text-[#A1A1AA] border-b border-[#E4E4E7] dark:border-[#27272A]">
+                    <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
                       <tr>
                         <th className="px-5 py-3 font-semibold">Référence</th>
                         <th className="px-5 py-3 font-semibold">Client</th>
@@ -716,12 +1047,12 @@ export function SalonDashboard({
                         <th className="px-5 py-3 font-semibold text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                    <tbody className="divide-y divide-black dark:divide-white">
                       {estTickets.map((t) => (
-                        <tr key={t.id} className="hover:bg-[#F4F4F5]/60 dark:hover:bg-[#141414]/60">
+                        <tr key={t.id} className="hover:bg-white/60 dark:hover:bg-black/60">
                           <td className="px-5 py-3 font-mono font-semibold">{t.reference}</td>
                           <td className="px-5 py-3">{t.customerName}</td>
-                          <td className="px-5 py-3 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <td className="px-5 py-3 text-xs text-black dark:text-white">
                             {t.stylistName ?? 'Comptoir'}
                           </td>
                           <td className="px-5 py-3 text-xs font-semibold">
@@ -761,6 +1092,8 @@ export function SalonDashboard({
                 operatorName={activeOperator.fullName}
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
+                authToken={userToken ?? null}
+                onServerSynced={onRefreshServerState}
               />
             )}
 
@@ -776,16 +1109,16 @@ export function SalonDashboard({
                   {estServices.map((s) => (
                     <ElevatedCard key={s.id} className="p-5 flex flex-col justify-between gap-3">
                       <div>
-                        <div className="flex items-center justify-between text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <div className="flex items-center justify-between text-xs text-black dark:text-white">
                           <span>{s.category} · {s.durationMin} min</span>
-                          <span className={s.active ? 'text-[#16A34A] font-semibold' : 'text-[#71717A]'}>
+                          <span className={s.active ? 'text-black font-semibold' : 'text-black'}>
                             {s.active ? 'Actif' : 'Inactif'}
                           </span>
                         </div>
                         <h3 className="mt-1 font-bold text-base">{s.name}</h3>
-                        <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">{s.description}</p>
+                        <p className="mt-1 text-xs text-black dark:text-white">{s.description}</p>
                       </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                      <div className="flex items-center justify-between pt-2 border-t border-black dark:border-white">
                         <p className="font-mono font-extrabold tabular-nums text-lg">
                           {formatXof(s.priceXof)}
                         </p>
@@ -817,7 +1150,7 @@ export function SalonDashboard({
                 <ElevatedCard interactive={false} className="overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                      <thead className="bg-[#F4F4F5] dark:bg-[#141414] text-left text-xs text-[#52525B] dark:text-[#A1A1AA] border-b border-[#E4E4E7] dark:border-[#27272A]">
+                      <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
                         <tr>
                           <th className="px-5 py-3 font-semibold">Client</th>
                           <th className="px-5 py-3 font-semibold">Téléphone</th>
@@ -826,16 +1159,16 @@ export function SalonDashboard({
                           <th className="px-5 py-3 font-semibold text-right">Total dépensé</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                      <tbody className="divide-y divide-black dark:divide-white">
                         {estCustomers.map((c) => (
-                          <tr key={c.id} className="hover:bg-[#F4F4F5]/60 dark:hover:bg-[#141414]/60">
+                          <tr key={c.id} className="hover:bg-white/60 dark:hover:bg-black/60">
                             <td className="px-5 py-3">
                               <p className="font-semibold">{c.fullName}</p>
-                              <p className="text-xs text-[#71717A]">{c.notes}</p>
+                              <p className="text-xs text-black">{c.notes}</p>
                             </td>
                             <td className="px-5 py-3 font-mono text-xs">{c.phone}</td>
                             <td className="px-5 py-3 font-mono tabular-nums text-right">{c.totalVisits}</td>
-                            <td className="px-5 py-3 font-mono tabular-nums text-right text-[#0070F3]">
+                            <td className="px-5 py-3 font-mono tabular-nums text-right text-black">
                               {c.loyaltyPoints} pts
                             </td>
                             <td className="px-5 py-3 font-mono font-bold tabular-nums text-right">
@@ -853,7 +1186,7 @@ export function SalonDashboard({
             {section === 'team' && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="text-xs text-black dark:text-white">
                     Quota plan {currentPlan?.name} : {estStaff.length} / {currentPlan?.maxStaff ?? 6} membres
                   </p>
                   <MotionButton variant="accent" onClick={() => setNewStaffOpen(true)}>
@@ -865,31 +1198,23 @@ export function SalonDashboard({
                   {estStaff.map((m) => (
                     <ElevatedCard key={m.id} className="p-5 space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#0070F3]">
+                        <span className="font-semibold text-black">
                           {ESTABLISHMENT_ROLE_LABELS[m.role]}
                         </span>
-                        <span className={m.pinLocked ? 'text-[#E11D48] font-semibold' : 'text-[#71717A]'}>
+                        <span className={m.pinLocked ? 'text-black font-semibold' : 'text-black'}>
                           {m.pinLocked ? 'PIN bloqué' : 'Actif'}
                         </span>
                       </div>
                       <h3 className="text-base font-bold">{m.fullName}</h3>
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">{m.specialty}</p>
-                      <p className="text-xs font-mono text-[#71717A]">
+                      <p className="text-xs text-black dark:text-white">{m.specialty}</p>
+                      <p className="text-xs font-mono text-black">
                         Comm. prestations : {m.serviceCommissionRate}% · produits : {m.productCommissionRate}%
                       </p>
                       {m.pinLocked && (
                         <MotionButton
                           variant="secondary"
                           size="sm"
-                          onClick={() => {
-                            onUpdateDb({
-                              ...db,
-                              staff: db.staff.map((s) =>
-                                s.id === m.id ? { ...s, pinLocked: false, failedPinAttempts: 0 } : s
-                              ),
-                            });
-                            onNotify(`PIN déverrouillé pour ${m.fullName}`, 'success');
-                          }}
+                          onClick={() => handleUnlockTeamPin(m.id, m.fullName)}
                         >
                           Déverrouiller PIN
                         </MotionButton>
@@ -905,7 +1230,7 @@ export function SalonDashboard({
                 <ElevatedCard interactive={false} className="overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                      <thead className="bg-[#F4F4F5] dark:bg-[#141414] text-left text-xs text-[#52525B] dark:text-[#A1A1AA] border-b border-[#E4E4E7] dark:border-[#27272A]">
+                      <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
                         <tr>
                           <th className="px-5 py-3 font-semibold">Produit</th>
                           <th className="px-5 py-3 font-semibold">Catégorie</th>
@@ -914,17 +1239,17 @@ export function SalonDashboard({
                           <th className="px-5 py-3 font-semibold text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                      <tbody className="divide-y divide-black dark:divide-white">
                         {estProducts.map((p) => {
                           const low = p.stockQty <= p.lowStockThreshold;
                           return (
                             <tr key={p.id}>
                               <td className="px-5 py-3 font-semibold">{p.name}</td>
-                              <td className="px-5 py-3 text-xs text-[#52525B] dark:text-[#A1A1AA]">{p.category}</td>
-                              <td className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${low ? 'text-[#E11D48]' : ''}`}>
+                              <td className="px-5 py-3 text-xs text-black dark:text-white">{p.category}</td>
+                              <td className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${low ? 'text-black' : ''}`}>
                                 {p.stockQty}
                               </td>
-                              <td className="px-5 py-3 font-mono tabular-nums text-right text-[#71717A]">
+                              <td className="px-5 py-3 font-mono tabular-nums text-right text-black">
                                 {p.lowStockThreshold}
                               </td>
                               <td className="px-5 py-3 text-right">
@@ -944,13 +1269,13 @@ export function SalonDashboard({
                   <h3 className="text-sm font-bold mb-3">Journal des mouvements de stock</h3>
                   <div className="space-y-2">
                     {estMovements.slice(0, 8).map((m) => (
-                      <div key={m.id} className="flex items-center justify-between text-xs py-2 border-b border-[#E4E4E7] dark:border-[#27272A] last:border-0">
+                      <div key={m.id} className="flex items-center justify-between text-xs py-2 border-b border-black dark:border-white last:border-0">
                         <div>
                           <span className="font-semibold">{m.productName}</span>
-                          <span className="mx-2 text-[#71717A]">·</span>
-                          <span className="text-[#52525B] dark:text-[#A1A1AA]">{m.reason}</span>
+                          <span className="mx-2 text-black">·</span>
+                          <span className="text-black dark:text-white">{m.reason}</span>
                         </div>
-                        <span className={`font-mono font-bold tabular-nums ${m.deltaQty > 0 ? 'text-[#16A34A]' : 'text-[#E11D48]'}`}>
+                        <span className={`font-mono font-bold tabular-nums ${m.deltaQty > 0 ? 'text-black' : 'text-black'}`}>
                           {m.deltaQty > 0 ? `+${m.deltaQty}` : m.deltaQty} → {m.resultingQty}
                         </span>
                       </div>
@@ -967,6 +1292,8 @@ export function SalonDashboard({
                 operatorName={activeOperator.fullName}
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
+                authToken={userToken ?? null}
+                onServerSynced={onRefreshServerState}
               />
             )}
 
@@ -975,7 +1302,7 @@ export function SalonDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-bold">Mes produits &amp; commandes boutique</h2>
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+                    <p className="text-xs text-black dark:text-white mt-0.5">
                       Chaque produit soumis est vérifié par le webmaster. Majoration publique : +{markupPercent}% (livraison &amp; encaissement espèces coordonnés par la plateforme).
                     </p>
                   </div>
@@ -998,37 +1325,37 @@ export function SalonDashboard({
                         : 'Suspendu';
                     const statusClass =
                       p.moderationStatus === 'approved'
-                        ? 'text-[#16A34A]'
+                        ? 'text-black'
                         : p.moderationStatus === 'pending'
-                        ? 'text-[#D97706]'
-                        : 'text-[#E11D48]';
+                        ? 'text-black'
+                        : 'text-black';
                     return (
                       <ElevatedCard key={p.id} className="overflow-hidden flex flex-col">
-                        <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414] overflow-hidden">
+                        <div className="aspect-[16/10] w-full bg-white dark:bg-black overflow-hidden">
                           <SafeImage src={p.imageUrl} alt={p.name} className="w-full h-full" />
                         </div>
                         <div className="p-4 flex-1 flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="text-[#71717A] truncate">{p.category}</span>
+                            <span className="text-black truncate">{p.category}</span>
                             <span className={`font-semibold shrink-0 ${statusClass}`}>{statusLabel}</span>
                           </div>
                           <h3 className="font-bold text-sm">{p.name}</h3>
-                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 flex-1">
+                          <p className="text-xs text-black dark:text-white line-clamp-2 flex-1">
                             {p.description}
                           </p>
                           {p.rejectionReason && (
-                            <p className="text-[11px] text-[#E11D48]">Motif : {p.rejectionReason}</p>
+                            <p className="text-[11px] text-black">Motif : {p.rejectionReason}</p>
                           )}
-                          <div className="pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-1 text-xs font-mono tabular-nums">
+                          <div className="pt-2 border-t border-black dark:border-white space-y-1 text-xs font-mono tabular-nums">
                             <div className="flex justify-between">
-                              <span className="text-[#71717A]">Prix salon</span>
+                              <span className="text-black">Prix salon</span>
                               <span className="font-semibold">{formatXof(pricing.vendorPriceXof)}</span>
                             </div>
                             <div className="flex justify-between">
-                              <span className="text-[#71717A]">Prix public (+{pricing.markupPercent}%)</span>
-                              <span className="font-bold text-[#0070F3]">{formatXof(pricing.publicPriceXof)}</span>
+                              <span className="text-black">Prix public (+{pricing.markupPercent}%)</span>
+                              <span className="font-bold text-black">{formatXof(pricing.publicPriceXof)}</span>
                             </div>
-                            <p className="text-[11px] font-sans text-[#71717A] pt-0.5">
+                            <p className="text-[11px] font-sans text-black pt-0.5">
                               Stock : {p.stockQty} · {p.publishedToMarketplace ? 'Boutique en ligne' : 'Vente comptoir'}
                             </p>
                             <div className="flex gap-2 pt-2 font-sans">
@@ -1071,45 +1398,118 @@ export function SalonDashboard({
                   })}
                 </div>
 
+                <ElevatedCard className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-bold">Règlements vendeur</h3>
+                      <p className="text-xs text-black dark:text-white mt-1">
+                        Net en attente (sous-commandes livrées et encaissées) :{' '}
+                        <strong>{formatXof(pendingSettlement.netPayableXof)}</strong> sur{' '}
+                        {pendingSettlement.items.length} sous-commande(s)
+                        {userToken ? ' — génération côté serveur.' : ' — mode démo local.'}
+                      </p>
+                    </div>
+                    <MotionButton
+                      size="sm"
+                      variant="accent"
+                      disabled={orderBusy || pendingSettlement.items.length === 0}
+                      onClick={handleGenerateSettlement}
+                    >
+                      Générer le règlement
+                    </MotionButton>
+                  </div>
+                  {userToken ? (
+                    serverSettlements.length > 0 ? (
+                      <ul className="text-sm space-y-1">
+                        {serverSettlements.map((s) => (
+                          <li key={s.id}>
+                            <span className="font-mono font-semibold">{s.reference}</span> · {s.status} · net{' '}
+                            {formatXof(s.netPayableXof)}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-black dark:text-white">Aucun règlement généré pour le moment.</p>
+                    )
+                  ) : localSettlements.length > 0 ? (
+                    <ul className="text-sm space-y-1">
+                      {localSettlements.map((s, idx) => (
+                        <li key={`${s.reference}-${idx}`}>
+                          <span className="font-mono font-semibold">{s.reference}</span> · net {formatXof(s.netPayableXof)} ·{' '}
+                          {s.createdAt.slice(0, 10)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-black dark:text-white">Aucun règlement généré pour le moment.</p>
+                  )}
+                </ElevatedCard>
+
                 <div className="space-y-3">
                   <h3 className="text-base font-bold">Commandes marketplace à préparer ({vendorSubOrders.length})</h3>
-                  {vendorSubOrders.map(({ order, sub }) => (
+                  {vendorSubOrders.map(({ order, sub }) => {
+                    const paid = isSubOrderPaid(db, sub.id);
+                    return (
                     <ElevatedCard key={sub.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <p className="text-xs text-black dark:text-white">
                           {sub.reference} · Client : {order.customerName} · Net salon : {formatXof(sub.vendorNetXof)}
+                          {' · '}Total public : {formatXof(sub.subtotalXof)}
                         </p>
                         <p className="mt-1 text-sm font-semibold">
                           {sub.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="text-xs font-mono font-semibold text-[#0070F3] mr-2">
+                        <span className="text-xs font-mono font-semibold text-black mr-2">
                           {sub.status}
                         </span>
+                        {paid ? (
+                          <span className="text-xs font-semibold text-black mr-2">Encaissé</span>
+                        ) : (
+                          <>
+                            <MotionButton
+                              size="sm"
+                              variant="secondary"
+                              disabled={orderBusy}
+                              onClick={() => handleRecordSubPayment(order.id, sub.id, sub.reference, 'cash')}
+                            >
+                              Encaisser espèces
+                            </MotionButton>
+                            <MotionButton
+                              size="sm"
+                              variant="secondary"
+                              disabled={orderBusy}
+                              onClick={() => handleRecordSubPayment(order.id, sub.id, sub.reference, 'wave')}
+                            >
+                              Encaisser Wave
+                            </MotionButton>
+                          </>
+                        )}
                         {sub.status === 'pending' && (
-                          <MotionButton size="sm" onClick={() => handleAdvanceOrder(order.id, sub.id, 'confirmed')}>
+                          <MotionButton size="sm" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'confirmed')}>
                             Confirmer
                           </MotionButton>
                         )}
                         {sub.status === 'confirmed' && (
-                          <MotionButton size="sm" onClick={() => handleAdvanceOrder(order.id, sub.id, 'preparing')}>
+                          <MotionButton size="sm" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'preparing')}>
                             Préparer
                           </MotionButton>
                         )}
                         {sub.status === 'preparing' && (
-                          <MotionButton size="sm" variant="accent" onClick={() => handleAdvanceOrder(order.id, sub.id, 'ready')}>
+                          <MotionButton size="sm" variant="accent" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'ready')}>
                             Prête
                           </MotionButton>
                         )}
                         {sub.status === 'ready' && (
-                          <MotionButton size="sm" variant="primary" onClick={() => handleAdvanceOrder(order.id, sub.id, 'delivered')}>
+                          <MotionButton size="sm" variant="primary" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'delivered')}>
                             Livrée
                           </MotionButton>
                         )}
                       </div>
                     </ElevatedCard>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1122,7 +1522,47 @@ export function SalonDashboard({
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
                 onComplete={() => setSection('overview')}
+                authToken={userToken ?? null}
+                onServerSynced={onRefreshServerState}
               />
+            )}
+
+            {section === 'queue' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-lg font-bold">File d’attente</h2>
+                  <p className="text-xs text-black dark:text-white mt-0.5">
+                    Numérotez vos clients, appelez-les dans l’ordre et suivez les temps d’attente en temps réel.
+                  </p>
+                </div>
+                <SalonQueueView
+                  db={db}
+                  establishment={establishment}
+                  authToken={userToken ?? null}
+                  onNotify={onNotify}
+                />
+              </div>
+            )}
+
+            {section === 'chat' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-lg font-bold">Messagerie interne</h2>
+                  <p className="text-xs text-black dark:text-white mt-0.5">
+                    Discutez en temps réel avec le Webmaster HairyCut, votre équipe et vos clients.
+                  </p>
+                </div>
+                <InternalChat
+                  variant="salon"
+                  authToken={userToken ?? null}
+                  currentEstablishmentId={establishment.id}
+                  staffOptions={db.staff
+                    .filter((s) => s.establishmentId === establishment.id && s.userId)
+                    .map((s) => ({ userId: s.userId as string, name: s.fullName }))}
+                  onNotify={onNotify}
+                  onUnreadChange={setChatUnread}
+                />
+              </div>
             )}
 
             {section === 'settings' && (
@@ -1132,7 +1572,7 @@ export function SalonDashboard({
                   <ElevatedCard interactive={false} className="lg:col-span-7 p-6 space-y-4">
                     <div>
                       <h2 className="text-lg font-bold">Personnaliser mon salon</h2>
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <p className="text-xs text-black dark:text-white">
                         Modifiez l’identité, le nombre de chaises et les publics accueillis par votre établissement.
                       </p>
                     </div>
@@ -1228,8 +1668,8 @@ export function SalonDashboard({
                                   onClick={() => handleToggleSetAudience(id)}
                                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
                                     active
-                                      ? 'bg-[#0070F3] text-white border-[#0070F3]'
-                                      : 'border-[#D4D4D8] dark:border-[#3F3F46] text-[#52525B] dark:text-[#A1A1AA]'
+                                      ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                                      : 'border-black dark:border-white text-black dark:text-white'
                                   }`}
                                 >
                                   {label}
@@ -1264,7 +1704,7 @@ export function SalonDashboard({
                   <ElevatedCard interactive={false} className="lg:col-span-5 p-6 space-y-4">
                     <div>
                       <h2 className="text-lg font-bold">Catégories de prestations</h2>
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <p className="text-xs text-black dark:text-white">
                         Ajustez les catégories utilisées dans vos prestations et réservations.
                       </p>
                     </div>
@@ -1272,7 +1712,7 @@ export function SalonDashboard({
                       {setCategories.map((cat) => (
                         <span
                           key={cat}
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-medium"
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-black border border-black dark:border-white text-xs font-medium"
                         >
                           {cat}
                           <button
@@ -1289,7 +1729,7 @@ export function SalonDashboard({
                                 )
                               );
                             }}
-                            className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                            className="text-black hover:text-black cursor-pointer"
                             aria-label={`Supprimer ${cat}`}
                           >
                             <Trash2 className="w-3 h-3" />
@@ -1333,8 +1773,8 @@ export function SalonDashboard({
                         Ajouter
                       </MotionButton>
                     </div>
-                    <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-xs">
-                      <span className="text-[#71717A]">{estServices.length} prestation(s) active(s)</span>
+                    <div className="pt-3 border-t border-black dark:border-white flex items-center justify-between text-xs">
+                      <span className="text-black">{estServices.length} prestation(s) active(s)</span>
                       <MotionButton variant="ghost" size="sm" onClick={() => setSection('services')}>
                         Gérer les prestations →
                       </MotionButton>
@@ -1347,20 +1787,68 @@ export function SalonDashboard({
                 <ElevatedCard interactive={false} className="p-6 space-y-5">
                   <div className="space-y-2">
                     <h2 className="text-lg font-bold">Abonnement SaaS actuel</h2>
-                    <p className="text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                    <p className="text-sm text-black dark:text-white">
                       Organisation : <strong>{organization?.name}</strong>
                     </p>
                   </div>
-                  <div className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] space-y-1 text-sm">
+                  <div className="p-4 rounded-xl bg-white dark:bg-black space-y-1 text-sm">
                     <p className="font-bold text-base">{currentPlan?.name}</p>
                     <p className="font-mono tabular-nums">{formatXof(currentPlan?.monthlyPriceXof ?? 0)} / mois</p>
-                    <p className="text-xs text-[#71717A]">
-                      Max {currentPlan?.maxEstablishments} établissement(s) · {currentPlan?.maxStaff} membres · Statut : {organization?.subscriptionStatus}
+                    <p className="text-xs text-black">
+                      Max {currentPlan?.maxEstablishments} établissement(s) · {currentPlan?.maxStaff} membres · Statut : {effectiveSubscription?.status ?? organization?.subscriptionStatus}
                     </p>
+                    {effectiveSubscription && (
+                      <p className="text-xs">
+                        {effectiveSubscription.status === 'trial' &&
+                          `Essai jusqu’au ${formatDateTimeFr(effectiveSubscription.renewsAt)} (${effectiveSubscription.daysRemaining} j restant(s)).`}
+                        {effectiveSubscription.status === 'active' &&
+                          `Abonnement actif jusqu’au ${formatDateTimeFr(effectiveSubscription.renewsAt)}.`}
+                        {effectiveSubscription.status === 'past_due' &&
+                          `Renouvellement en retard : période de grâce jusqu’au ${formatDateTimeFr(effectiveSubscription.graceEndsAt)} — régularisez rapidement.`}
+                        {effectiveSubscription.status === 'expired' &&
+                          `Abonnement expiré le ${formatDateTimeFr(effectiveSubscription.graceEndsAt)} : accès salon suspendu tant que le paiement n’est pas validé.`}
+                        {effectiveSubscription.status === 'suspended' &&
+                          `Organisation suspendue par le Webmaster${organization?.suspensionReason ? ` (${organization.suspensionReason})` : ''} : accès salon bloqué.`}
+                        {effectiveSubscription.status === 'cancelled' && 'Abonnement résilié : accès salon bloqué.'}
+                      </p>
+                    )}
+                    {(serverInvoices.length > 0 || db.paymentRequests.some((r) => r.organizationId === organization?.id && r.status === 'approved')) && (
+                      <div className="pt-2 space-y-1.5">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-black">Factures récentes</p>
+                        {serverInvoices.length > 0
+                          ? serverInvoices.slice(0, 5).map((inv) => (
+                              <div key={inv.id} className="flex items-center justify-between gap-2 text-xs">
+                                <span>
+                                  {inv.planId} · {formatXof(inv.amountXof)} · {inv.status}
+                                  {inv.paymentReference ? ` · réf. ${inv.paymentReference}` : ''}
+                                </span>
+                                <span className="text-black">
+                                  {inv.paidAt
+                                    ? `Payée le ${formatDateTimeFr(inv.paidAt)}`
+                                    : inv.dueAt
+                                      ? `Échéance ${formatDateTimeFr(inv.dueAt)}`
+                                      : formatDateTimeFr(inv.periodEnd)}
+                                  {inv.remindersSent > 0 ? ` · ${inv.remindersSent} relance(s)` : ''}
+                                </span>
+                              </div>
+                            ))
+                          : db.paymentRequests
+                              .filter((r) => r.organizationId === organization?.id && r.status === 'approved')
+                              .slice(0, 5)
+                              .map((r) => (
+                                <div key={r.id} className="flex items-center justify-between gap-2 text-xs">
+                                  <span>
+                                    {r.requestedPlanId} · {formatXof(r.amountXof)} · payée
+                                  </span>
+                                  <span className="text-black">réf. {r.paymentReference}</span>
+                                </div>
+                              ))}
+                      </div>
+                    )}
                   </div>
 
                   {organization && (
-                    <div className="pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-3">
+                    <div className="pt-2 border-t border-black dark:border-white space-y-3">
                       {(() => {
                         const orgEsts = db.establishments.filter((e) => e.organizationId === organization.id);
                         const maxEsts = currentPlan?.maxEstablishments ?? 1;
@@ -1369,7 +1857,7 @@ export function SalonDashboard({
                             <div className="flex items-center justify-between gap-2">
                               <div>
                                 <h3 className="text-sm font-semibold">Établissements rattachés</h3>
-                                <p className="text-xs font-mono tabular-nums text-[#71717A]">
+                                <p className="text-xs font-mono tabular-nums text-black">
                                   Quota utilisé : {orgEsts.length} / {maxEsts}
                                 </p>
                               </div>
@@ -1387,11 +1875,11 @@ export function SalonDashboard({
                               {orgEsts.map((e) => (
                                 <div
                                   key={e.id}
-                                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] text-sm"
+                                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white dark:bg-black text-sm"
                                 >
                                   <div>
                                     <p className="font-medium">{e.name}</p>
-                                    <p className="text-xs text-[#71717A]">
+                                    <p className="text-xs text-black">
                                       {e.commune} · {e.seatCount} sièges · {e.isPublished ? 'Publié' : 'Brouillon'}
                                     </p>
                                   </div>
@@ -1399,12 +1887,12 @@ export function SalonDashboard({
                                     <button
                                       type="button"
                                       onClick={() => setActiveEstId(e.id)}
-                                      className="text-xs font-medium text-[#0070F3] hover:underline cursor-pointer"
+                                      className="text-xs font-medium text-black hover:underline cursor-pointer"
                                     >
                                       Ouvrir
                                     </button>
                                   ) : (
-                                    <span className="text-xs text-[#16A34A] font-medium">Actif</span>
+                                    <span className="text-xs text-black font-medium">Actif</span>
                                   )}
                                 </div>
                               ))}
@@ -1418,14 +1906,32 @@ export function SalonDashboard({
 
                 <ElevatedCard interactive={false} className="p-6 space-y-4">
                   <h2 className="text-lg font-bold">Demander une mise à niveau</h2>
-                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="text-xs text-black dark:text-white">
                     Aucun abonnement n’est activé sans validation manuelle de la référence par le Superadmin.
                   </p>
                   <form
                     className="space-y-3"
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
                       if (!organization) return;
+                      if (userToken) {
+                        setSubRequestBusy(true);
+                        try {
+                          await createSubscriptionPaymentRequestViaApi(userToken, organization.id, {
+                            requestedPlanId: subPlanId,
+                            provider: subProvider,
+                            paymentReference: subRef,
+                          });
+                          setSubRef('');
+                          await onRefreshServerState?.();
+                          onNotify('Demande transmise au Superadmin pour vérification (API serveur).', 'success');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                        } finally {
+                          setSubRequestBusy(false);
+                        }
+                        return;
+                      }
                       try {
                         onUpdateDb(
                           submitManualSubscriptionRequest(db, {
@@ -1478,8 +1984,8 @@ export function SalonDashboard({
                         className={INPUT_CLASS}
                       />
                     </div>
-                    <MotionButton type="submit" variant="accent" className="w-full">
-                      Soumettre pour validation
+                    <MotionButton type="submit" variant="accent" className="w-full" disabled={subRequestBusy}>
+                      {subRequestBusy ? 'Envoi…' : 'Soumettre pour validation'}
                     </MotionButton>
                   </form>
                 </ElevatedCard>
@@ -1495,7 +2001,11 @@ export function SalonDashboard({
         open={pinModalOpen}
         onClose={() => setPinModalOpen(false)}
         title="Changer d’opérateur (PIN)"
-        subtitle="PIN démo : Propriétaire 1234 · Ibrahim 2222 · Mariam 3333 (verrouillage après 3 échecs)"
+        subtitle={
+          connectedAccountLabel
+            ? `Session par mot de passe active (${connectedAccountLabel}) : le PIN est vérifié côté serveur (verrouillage après 3 échecs).`
+            : 'PIN démo : Propriétaire 1234 · Ibrahim 2222 · Mariam 3333 (verrouillage après 3 échecs)'
+        }
         maxWidth="max-w-sm"
       >
         <form onSubmit={handleVerifyPin} className="space-y-4">
@@ -1534,7 +2044,7 @@ export function SalonDashboard({
       {/* Refund Modal */}
       <ModalDialog open={Boolean(refundTargetId)} onClose={() => setRefundTargetId(null)} title="Rembourser le ticket" maxWidth="max-w-md">
         <form onSubmit={handleRefund} className="space-y-4">
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+          <p className="text-xs text-black dark:text-white">
             Un ticket payé n’est jamais supprimé. Le remboursement génère une écriture tracée et réintègre les produits en stock.
           </p>
           <div>
@@ -1634,9 +2144,25 @@ export function SalonDashboard({
       <ModalDialog open={newStaffOpen} onClose={() => setNewStaffOpen(false)} title="Ajouter un membre d'équipe">
         <form
           className="space-y-4"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             try {
+              if (userToken) {
+                await createStaffViaApi(userToken, establishment.id, {
+                  fullName: stfName,
+                  role: stfRole,
+                  specialty: stfSpec,
+                  phone: stfPhone,
+                  pin: stfPin,
+                  serviceCommissionRate: stfComm,
+                  productCommissionRate: 10,
+                });
+                setNewStaffOpen(false);
+                setStfName('');
+                onNotify('Membre ajouté à l’équipe (PIN chiffré côté serveur).', 'success');
+                await onRefreshServerState?.();
+                return;
+              }
               onUpdateDb(
                 createStaffMember(db, {
                   establishmentId: establishment.id,
@@ -1802,7 +2328,7 @@ export function SalonDashboard({
             <div className="sm:col-span-8 space-y-2">
               <label className={LABEL_CLASS}>Image (PNG/JPG/WEBP ≤ 1,5 Mo ou lien https://)</label>
               <div className="flex flex-wrap gap-2">
-                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-[#D4D4D8] dark:border-[#3F3F46] text-xs font-medium cursor-pointer hover:border-[#0A0A0A] dark:hover:border-white">
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-black dark:border-white text-xs font-medium cursor-pointer hover:border-black dark:hover:border-white">
                   <Upload className="w-3.5 h-3.5" />
                   Importer
                   <input
@@ -1822,14 +2348,14 @@ export function SalonDashboard({
                   className={`${INPUT_CLASS} flex-1 min-w-[160px] py-2 text-xs`}
                 />
               </div>
-              {prdImageError && <p className="text-xs text-[#E11D48]">{prdImageError}</p>}
+              {prdImageError && <p className="text-xs text-black">{prdImageError}</p>}
             </div>
             <div className="sm:col-span-4 flex justify-end">
-              <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414] flex items-center justify-center">
+              <div className="w-20 h-20 rounded-xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center">
                 {prdPreviewSrc ? (
                   <SafeImage src={prdPreviewSrc} alt="Aperçu" className="w-full h-full" />
                 ) : (
-                  <span className="text-[10px] text-[#71717A] text-center px-1">Aperçu</span>
+                  <span className="text-[10px] text-black text-center px-1">Aperçu</span>
                 )}
               </div>
             </div>
@@ -1841,18 +2367,18 @@ export function SalonDashboard({
           </div>
 
           {prdPublish && (
-            <div className="p-3 rounded-xl bg-[#0070F3]/5 border border-[#0070F3]/30 text-xs font-mono tabular-nums space-y-0.5">
+            <div className="p-3 rounded-xl bg-black/5 border border-black/30 text-xs font-mono tabular-nums space-y-0.5">
               <div className="flex justify-between">
-                <span className="text-[#71717A]">Prix salon (vous)</span>
+                <span className="text-black">Prix salon (vous)</span>
                 <span>{formatXof(prdLivePricing.vendorPriceXof)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#71717A]">Majoration plateforme (+{prdLivePricing.markupPercent}%)</span>
-                <span className="text-[#0070F3]">+{formatXof(prdLivePricing.markupXof)}</span>
+                <span className="text-black">Majoration plateforme (+{prdLivePricing.markupPercent}%)</span>
+                <span className="text-black">+{formatXof(prdLivePricing.markupXof)}</span>
               </div>
-              <div className="flex justify-between font-bold pt-1 border-t border-[#0070F3]/20">
+              <div className="flex justify-between font-bold pt-1 border-t border-black/20">
                 <span>Prix public affiché</span>
-                <span className="text-[#16A34A]">{formatXof(prdLivePricing.publicPriceXof)}</span>
+                <span className="text-black">{formatXof(prdLivePricing.publicPriceXof)}</span>
               </div>
             </div>
           )}
@@ -1975,14 +2501,14 @@ export function SalonDashboard({
           {estNotifs.map((n) => (
             <div
               key={n.id}
-              className="p-3.5 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A]"
+              className="p-3.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white"
             >
-              <div className="flex items-center justify-between text-[11px] text-[#71717A]">
+              <div className="flex items-center justify-between text-[11px] text-black">
                 <span>{n.channel.toUpperCase()}</span>
                 <span>{formatDateTimeFr(n.createdAt)}</span>
               </div>
               <p className="mt-1 text-sm font-semibold">{n.title}</p>
-              <p className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">{n.message}</p>
+              <p className="mt-0.5 text-xs text-black dark:text-white">{n.message}</p>
             </div>
           ))}
           {estNotifs.length > 0 && (
@@ -1990,16 +2516,77 @@ export function SalonDashboard({
               variant="secondary"
               size="sm"
               className="w-full"
-              onClick={() =>
+              disabled={notifBusy}
+              onClick={async () => {
+                if (userToken) {
+                  setNotifBusy(true);
+                  try {
+                    await markAllNotificationsReadViaApi(userToken, establishment.id);
+                    setServerNotifications((prev) => prev.map((n) => ({ ...n, status: 'read' })));
+                    await onRefreshServerState?.();
+                    onNotify('Notifications marquées comme lues (API serveur).', 'success');
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                  } finally {
+                    setNotifBusy(false);
+                  }
+                  return;
+                }
                 onUpdateDb({
                   ...db,
                   notifications: db.notifications.map((n) => ({ ...n, status: 'read' })),
-                })
-              }
+                });
+              }}
             >
-              Tout marquer comme lu
+              {notifBusy ? 'Traitement…' : 'Tout marquer comme lu'}
             </MotionButton>
           )}
+
+          <form
+            className="pt-3 border-t border-black dark:border-white space-y-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!userToken) {
+                onNotify('Connectez-vous avec votre compte pour écrire au Webmaster.', 'error');
+                return;
+              }
+              setWebMsgBusy(true);
+              try {
+                await sendMessageToWebmaster(userToken, {
+                  subject: webMsgSubject.trim() || undefined,
+                  message: webMsgBody.trim(),
+                  establishmentId: establishment.id,
+                });
+                setWebMsgSubject('');
+                setWebMsgBody('');
+                onNotify('Message transmis au Webmaster — réponse par notification et SMS.', 'success');
+              } catch (err) {
+                onNotify(err instanceof Error ? err.message : 'Erreur d’envoi du message', 'error');
+              } finally {
+                setWebMsgBusy(false);
+              }
+            }}
+          >
+            <p className="text-xs font-bold">Écrire au Webmaster</p>
+            <input
+              value={webMsgSubject}
+              onChange={(e) => setWebMsgSubject(e.target.value)}
+              placeholder="Sujet (optionnel)"
+              maxLength={200}
+              className={INPUT_CLASS}
+            />
+            <textarea
+              value={webMsgBody}
+              onChange={(e) => setWebMsgBody(e.target.value)}
+              placeholder="Votre message au support HairyCut…"
+              rows={3}
+              required
+              className={INPUT_CLASS}
+            />
+            <MotionButton type="submit" variant="accent" size="sm" className="w-full" disabled={webMsgBusy}>
+              {webMsgBusy ? 'Envoi…' : 'Envoyer au Webmaster'}
+            </MotionButton>
+          </form>
         </div>
       </DrawerSheet>
     </div>

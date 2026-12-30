@@ -1,6 +1,17 @@
 import crypto from 'crypto';
-import type pg from 'pg';
-import { NEON_SCHEMA, ensureNeonSchema, getPool } from './neonDb.ts';
+import type { Database, DbClient } from './db.ts';
+import { NEON_SCHEMA, ensureNeonSchema } from './neonDb.ts';
+import { getRuntimeDatabase } from './runtime.ts';
+import {
+  generateRawToken,
+  hashPassword,
+  hashToken,
+  parseBearerToken,
+  timingSafeStringEqual,
+  verifyPassword,
+} from './passwords.ts';
+
+export { hashPassword, verifyPassword };
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const RATE_WINDOW_MS = 5 * 60 * 1000; // 5 min
@@ -26,42 +37,14 @@ export function resetAuthRateLimit(key: string): void {
   attemptBuckets.delete(key);
 }
 
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-export function verifyPassword(password: string, storedHash: string): boolean {
-  const parts = storedHash.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, keyHex] = parts;
-  if (!salt || !keyHex) return false;
-  const expected = Buffer.from(keyHex, 'hex');
-  const actual = crypto.scryptSync(password, salt, expected.length);
-  if (expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(expected, actual);
-}
-
-function timingSafeStringEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function hashToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
-}
-
 function getEnvPasscode(): string {
   return (process.env.SUPER_ADMIN_PASSCODE || '').trim();
 }
 
-export async function ensureAuthTables(pool: pg.Pool): Promise<void> {
+export async function ensureAuthTables(db: DbClient): Promise<void> {
   if (authTablesReady) return;
-  await ensureNeonSchema(pool);
-  await pool.query(`
+  await ensureNeonSchema(db);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.admin_credentials (
       id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       email TEXT NOT NULL,
@@ -69,7 +52,7 @@ export async function ensureAuthTables(pool: pg.Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.auth_sessions (
       token_hash TEXT PRIMARY KEY,
       email TEXT NOT NULL,
@@ -87,12 +70,12 @@ export async function getAdminAuthStatus(): Promise<{
   envOverride: boolean;
 }> {
   const envOverride = getEnvPasscode().length > 0;
-  const pool = getPool();
-  if (!pool) {
+  const db = getRuntimeDatabase();
+  if (!db) {
     return { neonAvailable: false, configured: envOverride, envOverride };
   }
-  await ensureAuthTables(pool);
-  const res = await pool.query<{ exists: boolean }>(
+  await ensureAuthTables(db);
+  const res = await db.query<{ exists: boolean }>(
     `SELECT EXISTS(SELECT 1 FROM ${NEON_SCHEMA}.admin_credentials WHERE id = 1) AS exists`
   );
   return {
@@ -109,17 +92,16 @@ export async function claimInitialAdmin(
   if (getEnvPasscode().length > 0) {
     return { ok: false, code: 'ENV_OVERRIDE' };
   }
-  const pool = getPool();
-  if (!pool) {
+  const db: Database | null = getRuntimeDatabase();
+  if (!db) {
     return { ok: false, code: 'NEON_UNAVAILABLE' };
   }
-  await ensureAuthTables(pool);
+  await ensureAuthTables(db);
   const cleanEmail = email.trim().toLowerCase();
   const passwordHash = hashPassword(password);
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  let claimedToken: string | null = null;
+  await db.withTransaction(async (client) => {
     const inserted = await client.query<{ id: number }>(
       `INSERT INTO ${NEON_SCHEMA}.admin_credentials (id, email, password_hash)
        VALUES (1, $1, $2)
@@ -128,10 +110,10 @@ export async function claimInitialAdmin(
       [cleanEmail, passwordHash]
     );
     if (inserted.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return { ok: false, code: 'ALREADY_CLAIMED' };
+      return;
     }
-    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const rawToken = generateRawToken();
+    claimedToken = rawToken;
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
     await client.query(
       `INSERT INTO ${NEON_SCHEMA}.auth_sessions (token_hash, email, role, expires_at)
@@ -144,14 +126,11 @@ export async function claimInitialAdmin(
        VALUES ($1, $2, 'super_admin', 'ADMIN_CLAIMED', 'auth', 'admin_1', $3)`,
       [`aud_claim_${Date.now()}`, cleanEmail, 'Initialisation du mot de passe Superadmin (scrypt).']
     );
-    await client.query('COMMIT');
-    return { ok: true, token: rawToken, email: cleanEmail };
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
+  });
+  if (!claimedToken) {
+    return { ok: false, code: 'ALREADY_CLAIMED' };
   }
+  return { ok: true, token: claimedToken, email: cleanEmail };
 }
 
 export async function loginAdmin(
@@ -160,11 +139,11 @@ export async function loginAdmin(
 ): Promise<{ ok: true; token: string; email: string } | { ok: false; code: 'INVALID_CREDENTIALS' | 'NOT_CONFIGURED' | 'NEON_UNAVAILABLE' }> {
   const cleanEmail = email.trim().toLowerCase();
   const envPasscode = getEnvPasscode();
-  const pool = getPool();
-  if (!pool) {
+  const db: Database | null = getRuntimeDatabase();
+  if (!db) {
     return { ok: false, code: 'NEON_UNAVAILABLE' };
   }
-  await ensureAuthTables(pool);
+  await ensureAuthTables(db);
 
   let valid = false;
   let storedEmail = cleanEmail;
@@ -172,7 +151,7 @@ export async function loginAdmin(
   if (envPasscode.length > 0) {
     valid = timingSafeStringEqual(password, envPasscode);
   } else {
-    const res = await pool.query<{ email: string; password_hash: string }>(
+    const res = await db.query<{ email: string; password_hash: string }>(
       `SELECT email, password_hash FROM ${NEON_SCHEMA}.admin_credentials WHERE id = 1`
     );
     if (res.rows.length === 0) {
@@ -185,7 +164,7 @@ export async function loginAdmin(
   }
 
   if (!valid) {
-    await pool.query(
+    await db.query(
       `INSERT INTO ${NEON_SCHEMA}.audit_logs
         (id, actor_name, actor_role, action, entity_type, entity_id, details)
        VALUES ($1, $2, 'anonymous', 'ADMIN_LOGIN_FAILED', 'auth', 'admin_1', $3)`,
@@ -194,17 +173,17 @@ export async function loginAdmin(
     return { ok: false, code: 'INVALID_CREDENTIALS' };
   }
 
-  const rawToken = crypto.randomBytes(32).toString('base64url');
+  const rawToken = generateRawToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  await pool.query(
+  await db.query(
     `DELETE FROM ${NEON_SCHEMA}.auth_sessions WHERE expires_at < NOW()`
   );
-  await pool.query(
+  await db.query(
     `INSERT INTO ${NEON_SCHEMA}.auth_sessions (token_hash, email, role, expires_at)
      VALUES ($1, $2, 'super_admin', $3)`,
     [hashToken(rawToken), storedEmail, expiresAt.toISOString()]
   );
-  await pool.query(
+  await db.query(
     `INSERT INTO ${NEON_SCHEMA}.audit_logs
       (id, actor_name, actor_role, action, entity_type, entity_id, details)
      VALUES ($1, $2, 'super_admin', 'ADMIN_LOGIN_OK', 'auth', 'admin_1', $3)`,
@@ -217,13 +196,12 @@ export async function loginAdmin(
 export async function verifyBearerSession(
   authHeader: string | undefined
 ): Promise<{ email: string; role: string } | null> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const rawToken = authHeader.slice(7).trim();
-  if (rawToken.length < 20) return null;
-  const pool = getPool();
-  if (!pool) return null;
-  await ensureAuthTables(pool);
-  const res = await pool.query<{ email: string; role: string }>(
+  const rawToken = parseBearerToken(authHeader);
+  if (!rawToken) return null;
+  const db = getRuntimeDatabase();
+  if (!db) return null;
+  await ensureAuthTables(db);
+  const res = await db.query<{ email: string; role: string }>(
     `SELECT email, role FROM ${NEON_SCHEMA}.auth_sessions
      WHERE token_hash = $1 AND expires_at > NOW()`,
     [hashToken(rawToken)]
@@ -233,13 +211,12 @@ export async function verifyBearerSession(
 }
 
 export async function revokeBearerSession(authHeader: string | undefined): Promise<void> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return;
-  const rawToken = authHeader.slice(7).trim();
-  if (rawToken.length < 20) return;
-  const pool = getPool();
-  if (!pool) return;
-  await ensureAuthTables(pool);
-  await pool.query(
+  const rawToken = parseBearerToken(authHeader);
+  if (!rawToken) return;
+  const db = getRuntimeDatabase();
+  if (!db) return;
+  await ensureAuthTables(db);
+  await db.query(
     `DELETE FROM ${NEON_SCHEMA}.auth_sessions WHERE token_hash = $1`,
     [hashToken(rawToken)]
   );

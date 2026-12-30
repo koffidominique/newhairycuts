@@ -159,6 +159,8 @@ export interface Establishment {
 
 export interface StaffMember {
   id: string;
+  /** Compte utilisateur lie (proprietaire cree a l'approbation Webmaster), si applicable. */
+  userId?: string;
   establishmentId: string;
   fullName: string;
   role: EstablishmentRole;
@@ -454,6 +456,11 @@ export interface AppNotification {
   status: 'unread' | 'read';
   target: 'salon' | 'superadmin' | 'customer';
   establishmentId?: string;
+  /** Utilisateur destinataire (compte client connecté), le cas échéant. */
+  userId?: string;
+  /** Auteur du message lorsqu’il provient d’un utilisateur (messagerie interne). */
+  senderUserId?: string;
+  senderName?: string;
   createdAt: string;
 }
 
@@ -585,11 +592,15 @@ export type SalonNavSection =
   | 'inventory'
   | 'finance'
   | 'boutique'
+  | 'chat'
+  | 'queue'
   | 'onboarding'
   | 'settings';
 export type AdminNavSection =
   | 'overview'
+  | 'chat'
   | 'salons'
+  | 'applications'
   | 'users'
   | 'plans'
   | 'payments'

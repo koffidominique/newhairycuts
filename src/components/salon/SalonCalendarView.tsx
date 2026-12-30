@@ -14,6 +14,10 @@ import {
   createBookingWithConflictCheck,
   updateBookingStatus,
 } from '../../services/hairycutStore';
+import {
+  createBookingViaApi,
+  updateBookingStatusViaApi,
+} from '../../services/tenantApiClient';
 
 const STATUS_LABEL: Record<BookingStatus, string> = {
   pending: 'En attente',
@@ -30,13 +34,19 @@ export function SalonCalendarView({
   operatorName,
   onUpdateDb,
   onNotify,
+  authToken,
+  onServerSynced,
 }: {
   db: HairyCutDatabase;
   establishment: Establishment;
   operatorName: string;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  /** Si présent, création/transitions de réservations via l'API serveur. */
+  authToken?: string | null;
+  onServerSynced?: () => void | Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
   const [viewMode, setViewMode] = useState<'all' | 'today'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [customerName, setCustomerName] = useState('');
@@ -62,9 +72,32 @@ export function SalonCalendarView({
       .sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`));
   }, [db.bookings, establishment.id, viewMode]);
 
-  function handleCreate(e: React.FormEvent) {
+  async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     try {
+      if (authToken) {
+        const { booking } = await createBookingViaApi(
+          establishment.id,
+          {
+            serviceId,
+            staffId: stylistId || undefined,
+            date,
+            startTime,
+            customerName,
+            customerPhone,
+            notes: notes || undefined,
+          },
+          authToken
+        );
+        setModalOpen(false);
+        setCustomerName('');
+        setNotes('');
+        onNotify(`Rendez-vous ${booking.reference} planifié sans conflit (serveur).`, 'success');
+        await onServerSynced?.();
+        return;
+      }
       const { db: nextDb, booking } = createBookingWithConflictCheck(db, {
         establishmentId: establishment.id,
         customerName,
@@ -83,15 +116,27 @@ export function SalonCalendarView({
       onNotify(`Rendez-vous ${booking.reference} planifié sans conflit.`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Conflit horaire détecté.', 'error');
+    } finally {
+      setBusy(false);
     }
   }
 
-  function handleStatus(id: string, status: BookingStatus) {
+  async function handleStatus(id: string, status: BookingStatus) {
+    if (busy) return;
+    setBusy(true);
     try {
+      if (authToken) {
+        await updateBookingStatusViaApi(authToken, id, status);
+        onNotify(`Statut mis à jour : ${STATUS_LABEL[status]}`, 'info');
+        await onServerSynced?.();
+        return;
+      }
       onUpdateDb(updateBookingStatus(db, id, status, operatorName));
       onNotify(`Statut mis à jour : ${STATUS_LABEL[status]}`, 'info');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -117,34 +162,34 @@ export function SalonCalendarView({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {bookings.length === 0 ? (
           <ElevatedCard interactive={false} className="col-span-full p-10 text-center">
-            <CalendarIcon className="w-8 h-8 mx-auto text-[#71717A] mb-2" />
+            <CalendarIcon className="w-8 h-8 mx-auto text-black mb-2" />
             <p className="text-sm font-medium">Aucun rendez-vous sur cette vue.</p>
           </ElevatedCard>
         ) : (
           bookings.map((b) => (
             <ElevatedCard key={b.id} className="p-5 flex flex-col justify-between gap-4">
               <div>
-                <div className="flex items-center justify-between text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                <div className="flex items-center justify-between text-xs text-black dark:text-white">
                   <span className="font-mono font-semibold">{b.reference}</span>
-                  <span className="font-semibold text-[#0070F3] dark:text-[#3291FF]">
+                  <span className="font-semibold text-black dark:text-white">
                     {STATUS_LABEL[b.status]}
                   </span>
                 </div>
-                <h3 className="mt-2 text-base font-bold text-[#0A0A0A] dark:text-white">
+                <h3 className="mt-2 text-base font-bold text-black dark:text-white">
                   {b.customerName}
                 </h3>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">{b.serviceName}</p>
-                <div className="mt-3 flex items-center gap-2 text-xs font-mono text-[#3F3F46] dark:text-[#D4D4D8]">
+                <p className="text-xs text-black dark:text-white">{b.serviceName}</p>
+                <div className="mt-3 flex items-center gap-2 text-xs font-mono text-black dark:text-white">
                   <Clock className="w-3.5 h-3.5" />
                   <span>
                     {b.date} · {b.startTime}–{b.endTime}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                <p className="mt-1 text-xs text-black dark:text-white">
                   Coiffeur : {b.stylistName} · {formatXof(b.amountXof)}
                 </p>
               </div>
-              <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap gap-2">
+              <div className="pt-3 border-t border-black dark:border-white flex flex-wrap gap-2">
                 {b.status === 'pending' && (
                   <MotionButton size="sm" onClick={() => handleStatus(b.id, 'confirmed')}>
                     Confirmer
@@ -175,7 +220,11 @@ export function SalonCalendarView({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title="Planifier un rendez-vous"
-        subtitle="Le moteur anti-conflit bloque automatiquement tout chevauchement coiffeur."
+        subtitle={
+          authToken
+            ? 'Disponibilité et conflits vérifiés par le serveur.'
+            : 'Le moteur anti-conflit bloque automatiquement tout chevauchement coiffeur.'
+        }
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -228,8 +277,8 @@ export function SalonCalendarView({
             <MotionButton type="button" variant="secondary" onClick={() => setModalOpen(false)}>
               Annuler
             </MotionButton>
-            <MotionButton type="submit" variant="accent">
-              Créer le rendez-vous
+            <MotionButton type="submit" variant="accent" disabled={busy}>
+              {busy ? 'Enregistrement…' : 'Créer le rendez-vous'}
             </MotionButton>
           </div>
         </form>

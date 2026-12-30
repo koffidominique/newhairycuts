@@ -27,13 +27,14 @@ import {
   SegmentedControl,
 } from '../ui/MotionPrimitives';
 import { executeAtomicSale } from '../../services/hairycutStore';
+import { createSaleViaApi } from '../../services/tenantApiClient';
 
 const SEAT_STATUS_META: Record<SeatStatus, { label: string; colorClass: string }> = {
-  free: { label: 'Libre', colorClass: 'text-[#16A34A] dark:text-[#4ADE80]' },
-  occupied: { label: 'Occupé', colorClass: 'text-[#0070F3] dark:text-[#3291FF]' },
-  waiting: { label: 'En attente', colorClass: 'text-[#D97706] dark:text-[#FBBF24]' },
-  in_progress: { label: 'En cours', colorClass: 'text-[#0070F3] dark:text-[#3291FF]' },
-  cleaning: { label: 'Nettoyage', colorClass: 'text-[#71717A] dark:text-[#A1A1AA]' },
+  free: { label: 'Libre', colorClass: 'text-black dark:text-white' },
+  occupied: { label: 'Occupé', colorClass: 'text-black dark:text-white' },
+  waiting: { label: 'En attente', colorClass: 'text-black dark:text-white' },
+  in_progress: { label: 'En cours', colorClass: 'text-black dark:text-white' },
+  cleaning: { label: 'Nettoyage', colorClass: 'text-black dark:text-white' },
 };
 
 interface SalonPosViewProps {
@@ -43,6 +44,9 @@ interface SalonPosViewProps {
   operatorRole: EstablishmentRole;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  /** Si présent, la vente est encaissée via l'API serveur (prix relus côté serveur). */
+  authToken?: string | null;
+  onServerSynced?: () => void | Promise<void>;
 }
 
 export function SalonPosView({
@@ -52,7 +56,10 @@ export function SalonPosView({
   operatorRole,
   onUpdateDb,
   onNotify,
+  authToken,
+  onServerSynced,
 }: SalonPosViewProps) {
+  const [saleBusy, setSaleBusy] = useState(false);
   const [catalogMode, setCatalogMode] = useState<'services' | 'products'>('services');
   const [selectedSeatId, setSelectedSeatId] = useState<string>('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -148,9 +155,9 @@ export function SalonPosView({
     );
   }
 
-  function handleValidateSale() {
-    if (!canValidate) {
-      onNotify('Permission refusée : ce rôle ne peut pas encaisser.', 'error');
+  async function handleValidateSale() {
+    if (!canValidate || saleBusy) {
+      if (!canValidate) onNotify('Permission refusée : ce rôle ne peut pas encaisser.', 'error');
       return;
     }
     const cust = customers.find((c) => c.id === selectedCustomerId);
@@ -160,19 +167,36 @@ export function SalonPosView({
     if (secondaryMethod && secondaryAmount > 0) {
       payments.push({ method: secondaryMethod, amountXof: secondaryAmount });
     }
+    const saleInput = {
+      customerId: cust?.id,
+      customerName: cust?.fullName ?? walkInName,
+      stylistId: selectedStylistId || undefined,
+      seatId: selectedSeatId || undefined,
+      items: ticketItems.map((i) => ({ kind: i.kind, refId: i.refId, qty: i.qty })),
+      discountXof: safeDiscount,
+      payments,
+      idempotencyKey: generateId('idem_sale'),
+    };
+    setSaleBusy(true);
     try {
+      if (authToken) {
+        const { ticket } = await createSaleViaApi(authToken, establishment.id, saleInput);
+        setReceiptTicket(ticket);
+        setTicketItems([]);
+        setDiscountXof(0);
+        setPayRef('');
+        setSecondaryMethod('');
+        setSecondaryAmount(0);
+        setSelectedSeatId('');
+        onNotify(`Vente ${ticket.reference} encaissée (${formatXof(ticket.totalXof)})`, 'success');
+        await onServerSynced?.();
+        return;
+      }
       const { db: nextDb, ticket } = executeAtomicSale(db, {
         establishmentId: establishment.id,
-        customerId: cust?.id,
-        customerName: cust?.fullName ?? walkInName,
-        stylistId: selectedStylistId || undefined,
-        seatId: selectedSeatId || undefined,
-        items: ticketItems.map((i) => ({ kind: i.kind, refId: i.refId, qty: i.qty })),
-        discountXof: safeDiscount,
-        payments,
+        ...saleInput,
         operatorName,
         operatorRole,
-        idempotencyKey: generateId('idem_sale'),
       });
       onUpdateDb(nextDb);
       setReceiptTicket(ticket);
@@ -185,6 +209,8 @@ export function SalonPosView({
       onNotify(`Vente ${ticket.reference} encaissée (${formatXof(ticket.totalXof)})`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur transaction caisse.', 'error');
+    } finally {
+      setSaleBusy(false);
     }
   }
 
@@ -193,10 +219,10 @@ export function SalonPosView({
       {/* Seats Strip */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-bold text-[#0A0A0A] dark:text-white">
+          <h2 className="text-base font-bold text-black dark:text-white">
             Sièges de l’établissement ({seats.length})
           </h2>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+          <p className="text-xs text-black dark:text-white">
             Cliquez sur un siège pour changer son statut
           </p>
         </div>
@@ -212,14 +238,14 @@ export function SalonPosView({
                   setSelectedSeatId(seat.id);
                   cycleSeatStatus(seat.id);
                 }}
-                className={`p-3.5 ${selected ? 'ring-2 ring-[#0070F3]' : ''}`}
+                className={`p-3.5 ${selected ? 'ring-2 ring-black' : ''}`}
               >
                 <div className="flex items-center justify-between">
-                  <Armchair className="w-4 h-4 text-[#0A0A0A] dark:text-white" />
+                  <Armchair className="w-4 h-4 text-black dark:text-white" />
                   <span className={`text-[11px] font-semibold ${meta.colorClass}`}>{meta.label}</span>
                 </div>
-                <p className="mt-2 text-sm font-bold text-[#0A0A0A] dark:text-white">{seat.label}</p>
-                <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] truncate">
+                <p className="mt-2 text-sm font-bold text-black dark:text-white">{seat.label}</p>
+                <p className="text-[11px] text-black dark:text-white truncate">
                   {stylist?.fullName ?? 'Non assigné'}
                 </p>
               </ElevatedCard>
@@ -252,14 +278,14 @@ export function SalonPosView({
                     className="p-4 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <p className="text-xs text-black dark:text-white">
                         {srv.category} · {srv.durationMin} min
                       </p>
-                      <p className="mt-0.5 text-sm font-semibold text-[#0A0A0A] dark:text-white truncate">
+                      <p className="mt-0.5 text-sm font-semibold text-black dark:text-white truncate">
                         {srv.name}
                       </p>
                     </div>
-                    <span className="text-sm font-mono font-bold tabular-nums shrink-0 text-[#0A0A0A] dark:text-white">
+                    <span className="text-sm font-mono font-bold tabular-nums shrink-0 text-black dark:text-white">
                       {formatXof(srv.priceXof)}
                     </span>
                   </ElevatedCard>
@@ -279,14 +305,14 @@ export function SalonPosView({
                     className="p-4 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <p className="text-xs text-black dark:text-white">
                         {prod.category} · Stock : {prod.stockQty}
                       </p>
-                      <p className="mt-0.5 text-sm font-semibold text-[#0A0A0A] dark:text-white truncate">
+                      <p className="mt-0.5 text-sm font-semibold text-black dark:text-white truncate">
                         {prod.name}
                       </p>
                     </div>
-                    <span className="text-sm font-mono font-bold tabular-nums shrink-0 text-[#0A0A0A] dark:text-white">
+                    <span className="text-sm font-mono font-bold tabular-nums shrink-0 text-black dark:text-white">
                       {formatXof(prod.promoPriceXof ?? prod.priceXof)}
                     </span>
                   </ElevatedCard>
@@ -296,15 +322,15 @@ export function SalonPosView({
 
         {/* Active Ticket Panel */}
         <ElevatedCard interactive={false} className="xl:col-span-5 p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
+          <div className="flex items-center justify-between pb-3 border-b border-black dark:border-white">
             <div>
-              <h3 className="text-base font-bold text-[#0A0A0A] dark:text-white">Ticket en cours</h3>
-              <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+              <h3 className="text-base font-bold text-black dark:text-white">Ticket en cours</h3>
+              <p className="text-xs text-black dark:text-white">
                 Prix certifiés catalogue · Déduction atomique stock
               </p>
             </div>
             {selectedSeatId && (
-              <span className="text-xs font-mono font-semibold text-[#0070F3]">
+              <span className="text-xs font-mono font-semibold text-black">
                 {seats.find((s) => s.id === selectedSeatId)?.label}
               </span>
             )}
@@ -352,20 +378,20 @@ export function SalonPosView({
 
           <div className="space-y-2 max-h-56 overflow-y-auto py-1">
             {ticketItems.length === 0 ? (
-              <p className="text-xs text-center text-[#71717A] py-6">
+              <p className="text-xs text-center text-black py-6">
                 Sélectionnez une prestation ou un produit à gauche pour composer le ticket.
               </p>
             ) : (
               ticketItems.map((item) => (
                 <div
                   key={`${item.kind}_${item.refId}`}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F4F4F5] dark:bg-[#141414]"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-black"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-[#0A0A0A] dark:text-white truncate">
+                    <p className="text-xs font-semibold text-black dark:text-white truncate">
                       {item.name}
                     </p>
-                    <p className="text-[11px] font-mono text-[#52525B] dark:text-[#A1A1AA]">
+                    <p className="text-[11px] font-mono text-black dark:text-white">
                       {formatXof(item.priceXof)} × {item.qty}
                     </p>
                   </div>
@@ -373,21 +399,21 @@ export function SalonPosView({
                     <button
                       type="button"
                       onClick={() => updateQty(item.kind, item.refId, -1)}
-                      className="w-6 h-6 rounded border border-[#D4D4D8] dark:border-[#3F3F46] bg-white dark:bg-[#0A0A0A] flex items-center justify-center cursor-pointer"
+                      className="w-6 h-6 rounded border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center cursor-pointer"
                     >
                       <Minus className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => updateQty(item.kind, item.refId, 1)}
-                      className="w-6 h-6 rounded border border-[#D4D4D8] dark:border-[#3F3F46] bg-white dark:bg-[#0A0A0A] flex items-center justify-center cursor-pointer"
+                      className="w-6 h-6 rounded border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => updateQty(item.kind, item.refId, -999)}
-                      className="ml-1 text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                      className="ml-1 text-black hover:text-black cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -397,7 +423,7 @@ export function SalonPosView({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A]">
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-black dark:border-white">
             <div>
               <label className={LABEL_CLASS}>Remise XOF {!canDiscount ? '(restreint)' : ''}</label>
               <input
@@ -469,18 +495,18 @@ export function SalonPosView({
             )}
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] space-y-1.5 text-sm">
-            <div className="flex justify-between text-[#52525B] dark:text-[#A1A1AA]">
+          <div className="p-3.5 rounded-xl bg-white dark:bg-black space-y-1.5 text-sm">
+            <div className="flex justify-between text-black dark:text-white">
               <span>Sous-total</span>
               <span className="font-mono tabular-nums">{formatXof(subtotal)}</span>
             </div>
             {safeDiscount > 0 && (
-              <div className="flex justify-between text-[#16A34A]">
+              <div className="flex justify-between text-black">
                 <span>Remise autorisée</span>
                 <span className="font-mono tabular-nums">-{formatXof(safeDiscount)}</span>
               </div>
             )}
-            <div className="pt-1.5 border-t border-[#D4D4D8] dark:border-[#2E2E32] flex justify-between text-base font-extrabold text-[#0A0A0A] dark:text-white">
+            <div className="pt-1.5 border-t border-black dark:border-white flex justify-between text-base font-extrabold text-black dark:text-white">
               <span>Net à encaisser</span>
               <span className="font-mono tabular-nums">{formatXof(total)}</span>
             </div>
@@ -490,7 +516,7 @@ export function SalonPosView({
             variant="accent"
             size="lg"
             className="w-full"
-            disabled={ticketItems.length === 0 || !canValidate}
+            disabled={ticketItems.length === 0 || !canValidate || saleBusy}
             onClick={handleValidateSale}
           >
             <CreditCard className="w-4 h-4" />
@@ -509,16 +535,16 @@ export function SalonPosView({
       >
         {receiptTicket && (
           <div className="space-y-4">
-            <div className="p-5 rounded-xl border-[1.5px] border-dashed border-[#A1A1AA] bg-[#FAFAFA] dark:bg-[#141414] text-sm space-y-3">
-              <div className="text-center border-b border-[#E4E4E7] dark:border-[#27272A] pb-3">
+            <div className="p-5 rounded-xl border-[1.5px] border-dashed border-black bg-white dark:bg-black text-sm space-y-3">
+              <div className="text-center border-b border-black dark:border-white pb-3">
                 <p className="text-base font-extrabold">{establishment.name}</p>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">{establishment.address}</p>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">{establishment.phone}</p>
+                <p className="text-xs text-black dark:text-white">{establishment.address}</p>
+                <p className="text-xs text-black dark:text-white">{establishment.phone}</p>
               </div>
-              <div className="text-xs space-y-1 text-[#52525B] dark:text-[#A1A1AA]">
+              <div className="text-xs space-y-1 text-black dark:text-white">
                 <div className="flex justify-between">
                   <span>Ticket</span>
-                  <span className="font-mono font-semibold text-[#0A0A0A] dark:text-white">{receiptTicket.reference}</span>
+                  <span className="font-mono font-semibold text-black dark:text-white">{receiptTicket.reference}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Date</span>
@@ -535,7 +561,7 @@ export function SalonPosView({
                   </div>
                 )}
               </div>
-              <div className="border-t border-b border-[#E4E4E7] dark:border-[#27272A] py-2.5 space-y-1.5">
+              <div className="border-t border-b border-black dark:border-white py-2.5 space-y-1.5">
                 {receiptTicket.items.map((it) => (
                   <div key={it.id} className="flex justify-between text-xs">
                     <span>
@@ -547,7 +573,7 @@ export function SalonPosView({
               </div>
               <div className="space-y-1">
                 {receiptTicket.discountXof > 0 && (
-                  <div className="flex justify-between text-xs text-[#16A34A]">
+                  <div className="flex justify-between text-xs text-black">
                     <span>Remise</span>
                     <span className="font-mono tabular-nums">-{formatXof(receiptTicket.discountXof)}</span>
                   </div>
@@ -556,7 +582,7 @@ export function SalonPosView({
                   <span>Total payé</span>
                   <span className="font-mono tabular-nums">{formatXof(receiptTicket.totalXof)}</span>
                 </div>
-                <div className="text-[11px] text-[#71717A] pt-1">
+                <div className="text-[11px] text-black pt-1">
                   Règlement :{' '}
                   {receiptTicket.payments.map((p) => `${p.method} (${formatXof(p.amountXof)})`).join(' + ')}
                 </div>

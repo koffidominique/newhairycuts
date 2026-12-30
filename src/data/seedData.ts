@@ -38,13 +38,13 @@ export function createDefaultCms(): SiteCmsContent {
     announcementText:
       'Nouvelle boutique capillaire en ligne : livraison coordonnée à Abidjan avec paiement en espèces à la réception.',
     announcementCta: 'Découvrir la boutique',
-    heroEyebrow: 'L’écosystème digital de la coiffure · Abidjan, Côte d’Ivoire · XOF',
-    heroTitle: 'L’écosystème digital de référence pour les professionnels de la coiffure et leurs clients.',
+    heroEyebrow: 'Côte d’Ivoire · Afrique francophone',
+    heroTitle: 'Notre ambition : rayonner depuis la Côte d’Ivoire vers l’Afrique francophone',
     heroSubtitle:
-      'HairyCut réunit la gestion SaaS complète de chaque salon — caisse, chaises, rendez-vous, équipe, stocks et finances — ainsi qu’une marketplace capillaire et une réservation en ligne simplifiée.',
+      'Faire de HairyCut la plateforme de référence dans la digitalisation des métiers de la coiffure, en commençant par Abidjan et la Côte d’Ivoire puis en accompagnant progressivement les professionnels des autres marchés africains francophones.',
     heroImageUrl: HERO_IMAGE,
-    heroPrimaryCta: 'Réserver un salon',
-    heroSecondaryCta: 'Explorer la boutique',
+    heroPrimaryCta: 'Inscrire mon salon',
+    heroSecondaryCta: 'Lire Conseil & Actu',
     visionTitle: 'Notre vision : moderniser toute la filière capillaire',
     visionBody:
       'Nous connectons les salons partenaires, les professionnels et les consommateurs au sein d’une plateforme unique, autonome et performante — pensée pour le quotidien des établissements à Abidjan.',

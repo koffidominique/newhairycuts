@@ -29,6 +29,10 @@ interface SuperadminCmsPanelProps {
   adminName: string;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  /** Token Bearer Superadmin : quand présent, la publication passe par l’API serveur (`PUT /api/admin/cms`, révisions tracées). */
+  authToken?: string | null;
+  /** Recharge l’état serveur après une mutation API réussie. */
+  onServerSynced?: () => void | Promise<void>;
 }
 
 type CmsSubTab = 'hero' | 'vision' | 'testimonials' | 'news' | 'business';
@@ -38,20 +42,78 @@ export function SuperadminCmsPanel({
   adminName,
   onUpdateDb,
   onNotify,
+  authToken,
+  onServerSynced,
 }: SuperadminCmsPanelProps) {
   const [draft, setDraft] = useState<SiteCmsContent>(() => getEffectiveCms(db));
   const [subTab, setSubTab] = useState<CmsSubTab>('hero');
+  const [cmsBusy, setCmsBusy] = useState(false);
+  const [blogBusy, setBlogBusy] = useState<string | null>(null);
 
-  function handleSave() {
+  async function handleSave() {
+    if (authToken) {
+      setCmsBusy(true);
+      try {
+        const { saveCmsContentViaApi } = await import('../../services/tenantApiClient');
+        const result = await saveCmsContentViaApi(authToken, draft);
+        setDraft(result.cms);
+        await onServerSynced?.();
+        onNotify('Contenu CMS publié sur le site public (API serveur).', 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erreur de publication CMS', 'error');
+      } finally {
+        setCmsBusy(false);
+      }
+      return;
+    }
     onUpdateDb(updateCmsContent(db, draft, adminName));
     onNotify('Contenu CMS publié sur le site public.', 'success');
   }
 
-  function handleReset() {
+  async function handleReset() {
     const fresh = createDefaultCms();
     setDraft(fresh);
-    onUpdateDb(updateCmsContent(db, fresh, adminName));
+    if (authToken) {
+      setCmsBusy(true);
+      try {
+        const { saveCmsContentViaApi } = await import('../../services/tenantApiClient');
+        await saveCmsContentViaApi(authToken, fresh);
+        await onServerSynced?.();
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erreur de réinitialisation CMS', 'error');
+      } finally {
+        setCmsBusy(false);
+      }
+    } else {
+      onUpdateDb(updateCmsContent(db, fresh, adminName));
+    }
     onNotify('Contenu CMS réinitialisé aux valeurs par défaut.', 'info');
+  }
+
+  /**
+   * Persiste la bascule publié/brouillon d’un article via l’API blog quand
+   * un token Superadmin est disponible (sinon le draft local fait foi).
+   */
+  async function persistArticleStatus(article: CmsArticle, published: boolean) {
+    setDraft((prev) => ({
+      ...prev,
+      articles: prev.articles.map((a) => (a.id === article.id ? { ...a, published } : a)),
+    }));
+    if (!authToken) return;
+    setBlogBusy(article.id);
+    try {
+      const { updateBlogPostViaApi } = await import('../../services/tenantApiClient');
+      await updateBlogPostViaApi(authToken, article.id, { publish: published });
+      await onServerSynced?.();
+      onNotify(
+        published ? `Article « ${article.title} » publié.` : `Article « ${article.title} » repassé en brouillon.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur de mise à jour de l’article', 'error');
+    } finally {
+      setBlogBusy(null);
+    }
   }
 
   function handleImageUpload(
@@ -139,19 +201,19 @@ export function SuperadminCmsPanel({
       <ElevatedCard interactive={false} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold">CMS intégré — Site public</h2>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+          <p className="text-xs text-black dark:text-white">
             Modifiez textes, visuels, bannière de campagne, témoignages et actualités sans intervention technique.
             Dernière mise à jour : {formatDateTimeFr(draft.updatedAt)}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <MotionButton variant="secondary" size="sm" onClick={handleReset}>
+          <MotionButton variant="secondary" size="sm" disabled={cmsBusy} onClick={() => void handleReset()}>
             <RotateCcw className="w-3.5 h-3.5" />
             Réinitialiser
           </MotionButton>
-          <MotionButton variant="accent" size="sm" onClick={handleSave}>
+          <MotionButton variant="accent" size="sm" disabled={cmsBusy} onClick={() => void handleSave()}>
             <CheckCircle2 className="w-3.5 h-3.5" />
-            Enregistrer &amp; publier
+            {cmsBusy ? 'Publication…' : 'Enregistrer & publier'}
           </MotionButton>
         </div>
       </ElevatedCard>
@@ -200,7 +262,7 @@ export function SuperadminCmsPanel({
               </div>
             </div>
 
-            <div className="pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-4">
+            <div className="pt-4 border-t border-black dark:border-white space-y-4">
               <h3 className="text-base font-bold">Section principale (Hero)</h3>
               <div>
                 <label className={LABEL_CLASS}>Sur-titre</label>
@@ -251,7 +313,7 @@ export function SuperadminCmsPanel({
 
           <ElevatedCard interactive={false} className="lg:col-span-5 p-6 space-y-4">
             <h3 className="text-base font-bold">Visuel Hero</h3>
-            <div className="aspect-[16/10] w-full rounded-xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414]">
+            <div className="aspect-[16/10] w-full rounded-xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black">
               <SafeImage src={draft.heroImageUrl} alt="Aperçu Hero CMS" className="w-full h-full" />
             </div>
             <div>
@@ -263,7 +325,7 @@ export function SuperadminCmsPanel({
                 className={INPUT_CLASS}
               />
             </div>
-            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-[#D4D4D8] dark:border-[#3F3F46] text-xs font-medium cursor-pointer hover:border-[#0A0A0A] dark:hover:border-white">
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-black dark:border-white text-xs font-medium cursor-pointer hover:border-black dark:hover:border-white">
               <Upload className="w-3.5 h-3.5" />
               Importer un visuel (PNG/JPG/WEBP ≤ 1,5 Mo)
               <input
@@ -338,7 +400,7 @@ export function SuperadminCmsPanel({
                         features: prev.features.filter((f) => f.id !== feat.id),
                       }))
                     }
-                    className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                    className="text-black hover:text-black cursor-pointer"
                     aria-label="Supprimer cette carte"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -419,7 +481,7 @@ export function SuperadminCmsPanel({
                         testimonials: prev.testimonials.filter((item) => item.id !== t.id),
                       }))
                     }
-                    className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                    className="text-black hover:text-black cursor-pointer"
                     aria-label="Supprimer le témoignage"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -504,7 +566,7 @@ export function SuperadminCmsPanel({
           </ElevatedCard>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="text-xs text-black dark:text-white">
               Rubriques recommandées : {EDITORIAL_THEMES.join(' · ')}.
             </p>
             <MotionButton variant="secondary" size="sm" onClick={addArticle}>
@@ -516,7 +578,7 @@ export function SuperadminCmsPanel({
           <div className="space-y-4">
             {draft.articles.map((art) => (
               <ElevatedCard key={art.id} interactive={false} className="p-5 flex flex-col lg:flex-row gap-4">
-                <div className="w-full lg:w-44 h-32 rounded-xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414] shrink-0">
+                <div className="w-full lg:w-44 h-32 rounded-xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black shrink-0">
                   <SafeImage src={art.imageUrl} alt={art.title} className="w-full h-full" />
                 </div>
                 <div className="flex-1 space-y-2.5">
@@ -526,17 +588,12 @@ export function SuperadminCmsPanel({
                         <input
                           type="checkbox"
                           checked={art.published}
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              articles: prev.articles.map((a) =>
-                                a.id === art.id ? { ...a, published: e.target.checked } : a
-                              ),
-                            }))
-                          }
+                          disabled={blogBusy === art.id}
+                          onChange={(e) => void persistArticleStatus(art, e.target.checked)}
                         />
                         Publié
                       </label>
+                      {blogBusy === art.id && <span className="text-[11px] text-black">Enregistrement…</span>}
                       <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                         <input
                           type="checkbox"
@@ -555,13 +612,26 @@ export function SuperadminCmsPanel({
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      disabled={blogBusy === art.id}
+                      onClick={async () => {
                         setDraft((prev) => ({
                           ...prev,
                           articles: prev.articles.filter((a) => a.id !== art.id),
-                        }))
-                      }
-                      className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                        }));
+                        if (!authToken) return;
+                        setBlogBusy(art.id);
+                        try {
+                          const { deleteBlogPostViaApi } = await import('../../services/tenantApiClient');
+                          await deleteBlogPostViaApi(authToken, art.id);
+                          await onServerSynced?.();
+                          onNotify(`Article « ${art.title} » supprimé.`, 'success');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Erreur de suppression de l’article', 'error');
+                        } finally {
+                          setBlogBusy(null);
+                        }
+                      }}
+                      className="text-black hover:text-black cursor-pointer disabled:opacity-40"
                       aria-label="Supprimer l’article"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -676,7 +746,7 @@ export function SuperadminCmsPanel({
                     className={`${INPUT_CLASS} text-xs`}
                   />
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4D4D8] dark:border-[#3F3F46] text-[11px] font-medium cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-black dark:border-white text-[11px] font-medium cursor-pointer">
                       <Upload className="w-3 h-3" />
                       Image locale
                       <input
@@ -739,7 +809,7 @@ export function SuperadminCmsPanel({
               </div>
             </div>
             <div className="flex items-center justify-between pt-2">
-              <p className="text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+              <p className="text-xs font-semibold text-black dark:text-white">
                 Leviers de revenus ({(draft.revenuePillars ?? []).length})
               </p>
               <MotionButton variant="secondary" size="sm" onClick={addRevenuePillar}>
@@ -751,7 +821,7 @@ export function SuperadminCmsPanel({
               {(draft.revenuePillars ?? []).map((pillar) => (
                 <div
                   key={pillar.id}
-                  className="p-4 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#141414] space-y-2.5"
+                  className="p-4 rounded-xl border border-black dark:border-white bg-white dark:bg-black space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
@@ -777,7 +847,7 @@ export function SuperadminCmsPanel({
                           revenuePillars: (prev.revenuePillars ?? []).filter((p) => p.id !== pillar.id),
                         }))
                       }
-                      className="text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                      className="text-black hover:text-black cursor-pointer"
                       aria-label="Supprimer le levier"
                     >
                       <Trash2 className="w-4 h-4" />

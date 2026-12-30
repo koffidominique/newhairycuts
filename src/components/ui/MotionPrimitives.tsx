@@ -47,23 +47,29 @@ export function MotionButton({
   disabled,
   ...props
 }: MotionButtonProps) {
+  // Hiérarchie des boutons (thème noir/blanc pur) :
+  // - primary/accent : pleins (noir en clair, blanc en sombre), survol en opacité ;
+  // - secondary : contour fin, survol teinté léger ;
+  // - danger : contour épais, inversion au survol (action destructive visible) ;
+  // - ghost : transparent, survol teinté.
+  // Chaque variante est définie dans les deux modes (clair/sombre).
   const variantClasses: Record<string, string> = {
     primary:
-      'bg-[#0A0A0A] text-white border-[1.5px] border-[#0A0A0A] hover:bg-[#262626] dark:bg-white dark:text-[#0A0A0A] dark:border-white dark:hover:bg-[#E4E4E7] hc-btn-shadow',
+      'bg-black text-white border-[1.5px] border-black hover:opacity-85 dark:bg-white dark:text-black dark:border-white dark:hover:opacity-85 hc-btn-shadow',
     secondary:
-      'bg-white text-[#0A0A0A] border-[1.5px] border-[#D4D4D8] hover:border-[#0A0A0A] hover:bg-[#F4F4F5] dark:bg-[#0A0A0A] dark:text-white dark:border-[#3F3F46] dark:hover:border-white dark:hover:bg-[#18181B] hc-btn-shadow',
+      'bg-white text-black border-[1.5px] border-black hover:bg-black/5 dark:bg-black dark:text-white dark:border-white dark:hover:bg-white/10 hc-btn-shadow',
     accent:
-      'bg-[#0070F3] text-white border-[1.5px] border-[#005DC7] hover:bg-[#005DC7] hc-btn-shadow',
+      'bg-black text-white border-[1.5px] border-black tracking-wide hover:opacity-75 dark:bg-white dark:text-black dark:border-white dark:hover:opacity-75 hc-btn-shadow',
     danger:
-      'bg-[#E11D48] text-white border-[1.5px] border-[#BE123C] hover:bg-[#BE123C] hc-btn-shadow',
+      'bg-white text-black border-2 border-black hover:bg-black hover:text-white dark:bg-black dark:text-white dark:border-white dark:hover:bg-white dark:hover:text-black hc-btn-shadow',
     ghost:
-      'bg-transparent text-[#52525B] border border-transparent hover:text-[#0A0A0A] hover:bg-[#F4F4F5] dark:text-[#A1A1AA] dark:hover:text-white dark:hover:bg-[#18181B]',
+      'bg-transparent text-black border border-transparent hover:bg-black/5 dark:text-white dark:hover:bg-white/10',
   };
 
   const sizeClasses: Record<string, string> = {
-    sm: 'px-3 py-1.5 text-xs gap-1.5 min-h-[34px]',
-    md: 'px-4 py-2 text-sm gap-2 min-h-[40px]',
-    lg: 'px-6 py-3 text-sm gap-2 min-h-[46px]',
+    sm: 'px-3 py-1.5 text-xs gap-1.5 min-h-[36px]',
+    md: 'px-4 py-2.5 text-sm gap-2 min-h-[44px]',
+    lg: 'px-6 py-3 text-[15px] gap-2 min-h-[50px]',
   };
 
   return (
@@ -72,7 +78,7 @@ export function MotionButton({
       whileTap={disabled ? undefined : { scale: 0.96, y: 0 }}
       transition={{ duration: 0.16, ease: SPRING_EASE }}
       disabled={disabled}
-      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-45 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-white dark:focus-visible:ring-offset-black disabled:opacity-45 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...(props as React.ComponentProps<typeof motion.button>)}
     >
       {children}
@@ -100,7 +106,7 @@ export function SegmentedControl<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex items-center gap-1 p-1 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border-[1.5px] border-[#D4D4D8] dark:border-[#2E2E32] shadow-[0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.5)] overflow-x-auto max-w-full ${className}`}
+      className={`inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-black border-[1.5px] border-black dark:border-white shadow-[0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.5)] overflow-x-auto max-w-full ${className}`}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -111,15 +117,15 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(opt.value)}
             className={`relative px-3.5 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
               active
-                ? 'text-white dark:text-[#0A0A0A]'
-                : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#0A0A0A] dark:hover:text-white'
+                ? 'text-white dark:text-black'
+                : 'text-black dark:text-white hover:text-black dark:hover:text-white'
             }`}
           >
             {active && (
               <motion.span
                 layoutId={layoutId}
                 transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                className="absolute inset-0 rounded-lg bg-[#0A0A0A] dark:bg-white shadow-[0_2px_8px_rgba(0,0,0,0.22)]"
+                className="absolute inset-0 rounded-lg bg-black dark:bg-white shadow-[0_2px_8px_rgba(0,0,0,0.22)]"
               />
             )}
             <span className="relative z-10">{opt.label}</span>
@@ -192,13 +198,13 @@ export function ModalDialog({
             aria-label={title}
             className={`relative z-10 w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl hc-modal-shadow`}
           >
-            <div className="sticky top-0 z-10 flex items-start justify-between gap-4 px-6 py-4 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur border-b border-[#E4E4E7] dark:border-[#27272A]">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-4 px-6 py-4 bg-white/95 dark:bg-black/95 backdrop-blur border-b border-black dark:border-white">
               <div>
-                <h3 className="text-lg font-semibold tracking-tight text-[#0A0A0A] dark:text-white">
+                <h3 className="text-lg font-semibold tracking-tight text-black dark:text-white">
                   {title}
                 </h3>
                 {subtitle && (
-                  <p className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">{subtitle}</p>
+                  <p className="mt-0.5 text-xs text-black dark:text-white">{subtitle}</p>
                 )}
               </div>
               <motion.button
@@ -207,7 +213,7 @@ export function ModalDialog({
                 whileTap={{ scale: 0.92 }}
                 onClick={onClose}
                 aria-label="Fermer"
-                className="p-2 rounded-lg text-[#52525B] hover:text-[#0A0A0A] hover:bg-[#F4F4F5] dark:text-[#A1A1AA] dark:hover:text-white dark:hover:bg-[#18181B] cursor-pointer transition-colors"
+                className="p-2 rounded-lg text-black hover:text-black hover:bg-black/5 dark:text-white dark:hover:text-white dark:hover:bg-white/10 cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </motion.button>
@@ -251,15 +257,15 @@ export function DrawerSheet({
             exit={{ x: '100%' }}
             transition={{ duration: 0.26, ease: SPRING_EASE }}
             aria-label={title}
-            className="relative z-10 flex flex-col w-full max-w-md h-full bg-white dark:bg-[#0A0A0A] border-l-[1.5px] border-[#D4D4D8] dark:border-[#2E2E32] shadow-[-16px_0_48px_rgba(0,0,0,0.28)]"
+            className="relative z-10 flex flex-col w-full max-w-md h-full bg-white dark:bg-black border-l-[1.5px] border-black dark:border-white shadow-[-16px_0_48px_rgba(0,0,0,0.28)]"
           >
-            <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#E4E4E7] dark:border-[#27272A]">
+            <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-black dark:border-white">
               <div>
-                <h3 className="text-lg font-semibold tracking-tight text-[#0A0A0A] dark:text-white">
+                <h3 className="text-lg font-semibold tracking-tight text-black dark:text-white">
                   {title}
                 </h3>
                 {subtitle && (
-                  <p className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">{subtitle}</p>
+                  <p className="mt-0.5 text-xs text-black dark:text-white">{subtitle}</p>
                 )}
               </div>
               <motion.button
@@ -268,7 +274,7 @@ export function DrawerSheet({
                 whileTap={{ scale: 0.92 }}
                 onClick={onClose}
                 aria-label="Fermer"
-                className="p-2 rounded-lg text-[#52525B] hover:text-[#0A0A0A] hover:bg-[#F4F4F5] dark:text-[#A1A1AA] dark:hover:text-white dark:hover:bg-[#18181B] cursor-pointer transition-colors"
+                className="p-2 rounded-lg text-black hover:text-black hover:bg-black/5 dark:text-white dark:hover:text-white dark:hover:bg-white/10 cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </motion.button>
@@ -297,7 +303,7 @@ export function SafeImage({
   if (!src || failed) {
     return (
       <div
-        className={`flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#F4F4F5] via-[#E4E4E7] to-[#D4D4D8] dark:from-[#18181B] dark:via-[#111113] dark:to-[#09090B] text-[#52525B] dark:text-[#A1A1AA] ${className}`}
+        className={`flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-black via-black to-black dark:from-white dark:via-white dark:to-white text-black dark:text-white ${className}`}
       >
         <Scissors className="w-7 h-7 opacity-60" />
         <span className="text-xs font-medium text-center px-3 line-clamp-2">
@@ -337,11 +343,11 @@ export function ToastHost({
         {toasts.map((t) => {
           const icon =
             t.kind === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-black shrink-0" />
             ) : t.kind === 'error' ? (
-              <AlertCircle className="w-4 h-4 text-[#E11D48] shrink-0" />
+              <AlertCircle className="w-4 h-4 text-black shrink-0" />
             ) : (
-              <Info className="w-4 h-4 text-[#0070F3] shrink-0" />
+              <Info className="w-4 h-4 text-black shrink-0" />
             );
           return (
             <motion.div
@@ -350,14 +356,14 @@ export function ToastHost({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.94 }}
               transition={{ duration: 0.2, ease: SPRING_EASE }}
-              className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl hc-modal-shadow text-sm font-medium text-[#0A0A0A] dark:text-white"
+              className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl hc-modal-shadow text-sm font-medium text-black dark:text-white"
             >
               {icon}
               <span className="flex-1 leading-snug">{t.title}</span>
               <button
                 type="button"
                 onClick={() => onDismiss(t.id)}
-                className="text-[#71717A] hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer"
+                className="text-black hover:text-black dark:hover:text-white cursor-pointer"
                 aria-label="Fermer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -371,7 +377,7 @@ export function ToastHost({
 }
 
 export const INPUT_CLASS =
-  'w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#0A0A0A] text-[#0A0A0A] dark:text-white border-[1.5px] border-[#D4D4D8] dark:border-[#3F3F46] placeholder:text-[#71717A] focus:outline-none focus:border-[#0070F3] dark:focus:border-[#3291FF] transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.04)]';
+  'w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-black text-black dark:text-white border-[1.5px] border-black dark:border-white placeholder:text-black/40 dark:placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-black/15 dark:focus:ring-white/20 focus:border-black dark:focus:border-white transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.04)]';
 
 export const LABEL_CLASS =
-  'block text-xs font-semibold text-[#3F3F46] dark:text-[#D4D4D8] mb-1.5';
+  'block text-xs font-semibold text-black dark:text-white mb-1.5';

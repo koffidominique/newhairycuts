@@ -31,7 +31,7 @@ export function PWAInstallButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
           title="Installer HairyCut sur iPhone / iPad"
           maxWidth="max-w-sm"
         >
-          <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+          <p className="text-sm text-black dark:text-white leading-relaxed">
             1. Appuyez sur le bouton <strong>Partager</strong> dans la barre Safari.<br />
             2. Faites défiler et sélectionnez <strong>Sur l’écran d’accueil</strong>.
           </p>
@@ -53,7 +53,7 @@ export function OfflineBanner() {
   return (
     <div
       role="alert"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-md z-[70] flex items-center gap-3 px-4 py-3 rounded-xl bg-[#D97706] text-white border-[1.5px] border-[#B45309] shadow-[0_12px_30px_rgba(0,0,0,0.3)] text-xs font-medium no-print"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-md z-[70] flex items-center gap-3 px-4 py-3 rounded-xl bg-black text-white border-[1.5px] border-black shadow-[0_12px_30px_rgba(0,0,0,0.3)] text-xs font-medium no-print"
     >
       <WifiOff className="w-4 h-4 shrink-0" />
       <span>

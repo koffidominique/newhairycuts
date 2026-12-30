@@ -77,7 +77,7 @@ export function SuperadminAuthGate({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 text-sm text-[#52525B] dark:text-[#A1A1AA] hover:text-[#0A0A0A] dark:hover:text-[#FAFAFA] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 text-sm text-black dark:text-white hover:text-black dark:hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           Retour au site public
@@ -88,7 +88,7 @@ export function SuperadminAuthGate({
             <BrandLogo size="lg" showText={false} />
           </div>
           <div className="flex items-start gap-3">
-            <div className="p-2.5 rounded-xl bg-[#0070F3]/10 text-[#0070F3]">
+            <div className="p-2.5 rounded-xl bg-black/10 text-black">
               {status?.configured ? <Lock className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
             </div>
             <div className="space-y-1">
@@ -99,7 +99,7 @@ export function SuperadminAuthGate({
                   ? 'Connexion Superadmin'
                   : 'Initialiser l’accès Superadmin'}
               </h1>
-              <p className="text-xs text-[#71717A] leading-relaxed">
+              <p className="text-xs text-black leading-relaxed">
                 {status === null
                   ? 'Contrôle de la session serveur sur Neon PostgreSQL.'
                   : status.configured
@@ -110,7 +110,7 @@ export function SuperadminAuthGate({
           </div>
 
           {status !== null && !status.neonAvailable && !status.configured ? (
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2] dark:bg-[#2A1010] border border-[#FECACA] dark:border-[#7F1D1D] text-xs text-[#B91C1C] dark:text-[#FCA5A5]">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-xs text-black dark:text-white">
               La base Neon PostgreSQL n’est pas disponible actuellement. Vérifiez le secret <code>NEON_DATABASE_URL</code> avant d’initialiser le compte Superadmin.
             </div>
           ) : (
@@ -156,7 +156,7 @@ export function SuperadminAuthGate({
               )}
 
               {error && (
-                <p className="text-xs font-medium text-[#DC2626] dark:text-[#F87171]">{error}</p>
+                <p className="text-xs font-medium text-black dark:text-white">{error}</p>
               )}
 
               <MotionButton

@@ -1,42 +1,30 @@
-import pg from 'pg';
 import type { HairyCutDatabase } from '../src/types/domain.ts';
-
-const { Pool } = pg;
+import {
+  getDatabaseUrl as getRuntimeDatabaseUrl,
+  type Database,
+  type DbClient,
+} from './db.ts';
+import { closeRuntimeDatabase, getRuntimeDatabase, isExternalDatabaseConfigured } from './runtime.ts';
 
 export const NEON_SCHEMA = 'hairycut_app';
 
-let poolInstance: pg.Pool | null = null;
 let schemaInitialized = false;
 
 export function getDatabaseUrl(): string {
-  return (process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || '').trim();
+  return getRuntimeDatabaseUrl();
 }
 
+/** Vrai uniquement si une base PostgreSQL externe est configurée par variable d'environnement. */
 export function isNeonConfigured(): boolean {
-  const url = getDatabaseUrl();
-  return url.startsWith('postgres://') || url.startsWith('postgresql://');
+  return isExternalDatabaseConfigured();
 }
 
-export function getPool(): pg.Pool | null {
-  if (!isNeonConfigured()) return null;
-  if (!poolInstance) {
-    const connectionString = getDatabaseUrl();
-    const isLocal = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-    poolInstance = new Pool({
-      connectionString,
-      ssl: isLocal ? false : { rejectUnauthorized: true },
-      max: 5,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    });
-    poolInstance.on('error', (err) => {
-      console.error('[neon] unexpected pool error:', err.message);
-    });
-  }
-  return poolInstance;
+/** Base de données du runtime (PostgreSQL externe ou PGlite local), si initialisée. */
+export function getDb(): Database | null {
+  return getRuntimeDatabase();
 }
 
-const BOOTSTRAP_STATEMENTS: string[] = [
+export const BOOTSTRAP_STATEMENTS: string[] = [
   `CREATE SCHEMA IF NOT EXISTS ${NEON_SCHEMA}`,
   `CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.app_state (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -303,22 +291,12 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_hc_audit_created ON ${NEON_SCHEMA}.audit_logs(created_at DESC)`,
 ];
 
-export async function ensureNeonSchema(pool: pg.Pool): Promise<void> {
+export async function ensureNeonSchema(client: DbClient): Promise<void> {
   if (schemaInitialized) return;
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    for (const stmt of BOOTSTRAP_STATEMENTS) {
-      await client.query(stmt);
-    }
-    await client.query('COMMIT');
-    schemaInitialized = true;
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
+  for (const stmt of BOOTSTRAP_STATEMENTS) {
+    await client.query(stmt);
   }
+  schemaInitialized = true;
 }
 
 export async function checkNeonHealth(): Promise<{
@@ -328,20 +306,20 @@ export async function checkNeonHealth(): Promise<{
   tableCount: number;
   hasState: boolean;
 }> {
-  const pool = getPool();
-  if (!pool) {
-    return { neonConfigured: false, connected: false, schema: NEON_SCHEMA, tableCount: 0, hasState: false };
+  const db = getRuntimeDatabase();
+  if (!db) {
+    return { neonConfigured: isNeonConfigured(), connected: false, schema: NEON_SCHEMA, tableCount: 0, hasState: false };
   }
-  await ensureNeonSchema(pool);
-  const tablesRes = await pool.query<{ count: string }>(
+  await ensureNeonSchema(db);
+  const tablesRes = await db.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM information_schema.tables WHERE table_schema = $1`,
     [NEON_SCHEMA]
   );
-  const stateRes = await pool.query<{ exists: boolean }>(
+  const stateRes = await db.query<{ exists: boolean }>(
     `SELECT EXISTS(SELECT 1 FROM ${NEON_SCHEMA}.app_state WHERE id = 1) AS exists`
   );
   return {
-    neonConfigured: true,
+    neonConfigured: isNeonConfigured(),
     connected: true,
     schema: NEON_SCHEMA,
     tableCount: Number(tablesRes.rows[0]?.count ?? 0),
@@ -350,10 +328,10 @@ export async function checkNeonHealth(): Promise<{
 }
 
 export async function loadNeonState(): Promise<{ payload: HairyCutDatabase | null; updatedAt: string | null }> {
-  const pool = getPool();
-  if (!pool) return { payload: null, updatedAt: null };
-  await ensureNeonSchema(pool);
-  const res = await pool.query<{ payload: HairyCutDatabase; updated_at: Date }>(
+  const db = getRuntimeDatabase();
+  if (!db) return { payload: null, updatedAt: null };
+  await ensureNeonSchema(db);
+  const res = await db.query<{ payload: HairyCutDatabase; updated_at: Date }>(
     `SELECT payload, updated_at FROM ${NEON_SCHEMA}.app_state WHERE id = 1`
   );
   if (res.rows.length === 0) {
@@ -366,14 +344,13 @@ export async function loadNeonState(): Promise<{ payload: HairyCutDatabase | nul
 }
 
 export async function saveNeonState(payload: HairyCutDatabase): Promise<{ updatedAt: string }> {
-  const pool = getPool();
-  if (!pool) {
-    throw new Error('NEON_NOT_CONFIGURED');
+  const db = getRuntimeDatabase();
+  if (!db) {
+    throw new Error('DATABASE_NOT_CONFIGURED');
   }
-  await ensureNeonSchema(pool);
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  await ensureNeonSchema(db);
+  let updatedAt = '';
+  await db.withTransaction(async (client) => {
 
     const snapshotRes = await client.query<{ updated_at: Date }>(
       `INSERT INTO ${NEON_SCHEMA}.app_state (id, payload, updated_at)
@@ -872,14 +849,9 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
       );
     }
 
-    await client.query('COMMIT');
-    return { updatedAt: snapshotRes.rows[0].updated_at.toISOString() };
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+    updatedAt = snapshotRes.rows[0].updated_at.toISOString();
+  });
+  return { updatedAt };
 }
 
 const SUMMARY_TABLES = [
@@ -909,21 +881,21 @@ export async function getNeonSummary(): Promise<{
   updatedAt: string | null;
   counts: Record<string, number>;
 }> {
-  const pool = getPool();
-  if (!pool) {
+  const db = getRuntimeDatabase();
+  if (!db) {
     return { connected: false, schema: NEON_SCHEMA, tableCount: 0, updatedAt: null, counts: {} };
   }
-  await ensureNeonSchema(pool);
-  const tablesRes = await pool.query<{ count: string }>(
+  await ensureNeonSchema(db);
+  const tablesRes = await db.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM information_schema.tables WHERE table_schema = $1`,
     [NEON_SCHEMA]
   );
-  const stateMeta = await pool.query<{ updated_at: Date }>(
+  const stateMeta = await db.query<{ updated_at: Date }>(
     `SELECT updated_at FROM ${NEON_SCHEMA}.app_state WHERE id = 1`
   );
   const counts: Record<string, number> = {};
   for (const tbl of SUMMARY_TABLES) {
-    const r = await pool.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM ${NEON_SCHEMA}.${tbl}`);
+    const r = await db.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM ${NEON_SCHEMA}.${tbl}`);
     counts[tbl] = r.rows[0]?.c ?? 0;
   }
   return {
@@ -936,9 +908,6 @@ export async function getNeonSummary(): Promise<{
 }
 
 export async function closeNeonPool(): Promise<void> {
-  if (poolInstance) {
-    await poolInstance.end();
-    poolInstance = null;
-    schemaInitialized = false;
-  }
+  schemaInitialized = false;
+  await closeRuntimeDatabase();
 }
