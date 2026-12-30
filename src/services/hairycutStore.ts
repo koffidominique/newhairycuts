@@ -13,6 +13,7 @@ import type {
   ExpenseRecord,
   HairyCutDatabase,
   EstablishmentBoost,
+  Permission,
   PowerUpLedgerEntry,
   RecurringTask,
   RecurringTaskTemplate,
@@ -36,6 +37,7 @@ import type {
   VendorSubOrder,
 } from '../types/domain';
 import { addMinutesToTime, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
+import { PERMISSION_LABELS } from '../config/permissions';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -2625,6 +2627,49 @@ export function purchaseVisibilityBoost(
       entityId: input.establishmentId,
       details: `Boost de visibilité activé pour 24 h (−${VISIBILITY_BOOST_COST_POWERUPS} ⚡, solde de ${input.staffName} : ${balance - VISIBILITY_BOOST_COST_POWERUPS} ⚡).`,
       establishmentId: input.establishmentId,
+    }
+  );
+}
+
+/* =============================================================================
+ * Accès personnalisés du Gérant
+ *
+ * Le Propriétaire restreint les fonctionnalités ouvertes au Gérant
+ * (« manager ») : la liste enregistrée ne peut jamais dépasser la matrice
+ * du rôle (voir hasPermission dans config/permissions). Un tableau vide
+ * signifie qu'aucun accès n'est accordé.
+ * ========================================================================== */
+
+export function updateStaffPermissionGrants(
+  db: HairyCutDatabase,
+  staffId: string,
+  grantedPermissions: Permission[],
+  actorName: string,
+  actorRole: string
+): HairyCutDatabase {
+  if (actorRole !== 'owner') {
+    throw new Error('Seul le propriétaire peut modifier les accès du gérant.');
+  }
+  const staff = db.staff.find((m) => m.id === staffId);
+  if (!staff) throw new Error('Membre introuvable.');
+  if (staff.role !== 'manager') {
+    throw new Error('Les accès personnalisés ne concernent que le rôle Gérant.');
+  }
+  const customPermissions = [...new Set(grantedPermissions)];
+  const grantedLabels = customPermissions.map((p) => PERMISSION_LABELS[p] ?? p).join(', ');
+  return appendAudit(
+    {
+      ...db,
+      staff: db.staff.map((m) => (m.id === staffId ? { ...m, customPermissions } : m)),
+    },
+    {
+      actorName,
+      actorRole,
+      action: 'STAFF_PERMISSIONS_UPDATED',
+      entityType: 'staff',
+      entityId: staff.fullName,
+      details: `Accès du gérant ${staff.fullName} définis par le propriétaire : ${customPermissions.length} fonctionnalité(s) autorisée(s)${grantedLabels ? ` (${grantedLabels})` : ' (aucune)'}.`,
+      establishmentId: staff.establishmentId,
     }
   );
 }

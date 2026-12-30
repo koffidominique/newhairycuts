@@ -9,6 +9,7 @@ import {
   UserCheck,
   ListOrdered,
   ListChecks,
+  ShieldCheck,
   Package,
   Wallet,
   Store,
@@ -46,9 +47,17 @@ import type {
   OrderStatus,
   SalonAudience,
   SalonNavSection,
+  Permission,
   SubscriptionPlanId,
 } from '../../types/domain';
-import { ESTABLISHMENT_ROLE_LABELS, hasPermission } from '../../config/permissions';
+import {
+  ESTABLISHMENT_ROLE_LABELS,
+  PERMISSION_CATALOG,
+  ROLE_PERMISSION_MATRIX,
+  canAccessSalonSection,
+  getEffectivePermissions,
+  hasPermission,
+} from '../../config/permissions';
 import { exportRowsToCsv, formatDateTimeFr, formatXof, todayIsoDate } from '../../utils/format';
 import {
   DrawerSheet,
@@ -84,6 +93,7 @@ import {
   updateVendorSubOrderStatus,
   verifyOperatorPin,
   countPendingTaskOccurrences,
+  updateStaffPermissionGrants,
 } from '../../services/hairycutStore';
 import {
   createSettlementViaApi,
@@ -109,6 +119,7 @@ import { SalonPosView } from './SalonPosView';
 import { InternalChat } from '../shared/InternalChat';
 import { SalonQueueView } from './SalonQueueView';
 import { SalonTasksView } from './SalonTasksView';
+import { PowerUpStickyWidget } from './PowerUpStickyWidget';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
 import { SalonOnboardingWizard } from './SalonOnboardingWizard';
@@ -328,6 +339,8 @@ export function SalonDashboard({
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinTargetStaffId, setPinTargetStaffId] = useState<string>('stf_1');
   const [pinInput, setPinInput] = useState('');
+  const [managerPermStaffId, setManagerPermStaffId] = useState<string | null>(null);
+  const [managerPermSelection, setManagerPermSelection] = useState<Permission[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
   // Forms / modals state
@@ -475,6 +488,16 @@ export function SalonDashboard({
       fullName: 'Propriétaire',
       role: 'owner' as EstablishmentRole,
     };
+  const activeStaffMember = db.staff.find((s) => s.id === activeOperator.id);
+  // Le Gérant ne voit que les sections accordées par le propriétaire.
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    canAccessSalonSection(activeOperator.role, item.id, activeStaffMember)
+  );
+  useEffect(() => {
+    if (!canAccessSalonSection(activeOperator.role, section, activeStaffMember)) {
+      setSection('tasks');
+    }
+  }, [section, activeOperator.role, activeStaffMember]);
 
   const estTickets = db.tickets.filter((t) => t.establishmentId === establishment.id);
   const estBookings = db.bookings.filter((b) => b.establishmentId === establishment.id);
@@ -769,7 +792,7 @@ export function SalonDashboard({
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-        {NAV_ITEMS.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
           const tasksPending =
@@ -1079,6 +1102,7 @@ export function SalonDashboard({
                 establishment={establishment}
                 operatorName={activeOperator.fullName}
                 operatorRole={activeOperator.role}
+                operatorStaff={activeStaffMember}
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
                 authToken={userToken ?? null}
@@ -1271,6 +1295,24 @@ export function SalonDashboard({
                         >
                           Déverrouiller PIN
                         </MotionButton>
+                      )}
+                      {m.role === 'manager' && activeOperator.role === 'owner' && (
+                        <MotionButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setManagerPermStaffId(m.id);
+                            setManagerPermSelection(getEffectivePermissions(m.role, m));
+                          }}
+                        >
+                          <ShieldCheck className="w-4 h-4" /> Accès du gérant
+                        </MotionButton>
+                      )}
+                      {m.role === 'manager' && Array.isArray(m.customPermissions) && (
+                        <p className="text-[11px] text-ink">
+                          Accès définis par le propriétaire : {m.customPermissions.length} fonctionnalité
+                          {m.customPermissions.length > 1 ? 's' : ''}
+                        </p>
                       )}
                     </ElevatedCard>
                   ))}
@@ -2085,7 +2127,7 @@ export function SalonDashboard({
         subtitle={
           connectedAccountLabel
             ? `Session par mot de passe active (${connectedAccountLabel}) : le PIN est vérifié côté serveur (verrouillage après 3 échecs).`
-            : 'PIN démo : Propriétaire 1234 · Ibrahim 2222 · Mariam 3333 (verrouillage après 3 échecs)'
+            : 'PIN démo : Propriétaire 1234 · Ibrahim 2222 · Mariam 3333 · Nadia (Gérante) 7777 (verrouillage après 3 échecs)'
         }
         maxWidth="max-w-sm"
       >
@@ -2119,6 +2161,86 @@ export function SalonDashboard({
           <MotionButton type="submit" variant="accent" className="w-full">
             Vérifier le PIN
           </MotionButton>
+        </form>
+      </ModalDialog>
+
+      {/* Manager Access Modal : l'owner choisit les fonctionnalités du gérant */}
+      <ModalDialog
+        open={Boolean(managerPermStaffId)}
+        onClose={() => setManagerPermStaffId(null)}
+        title="Accès du Gérant"
+        subtitle="Cochez les fonctionnalités ouvertes au gérant. Un accès ne peut jamais dépasser la matrice du rôle Gérant (l'abonnement reste réservé au propriétaire)."
+        maxWidth="max-w-lg"
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!managerPermStaffId) return;
+            try {
+              onUpdateDb(
+                updateStaffPermissionGrants(
+                  db,
+                  managerPermStaffId,
+                  managerPermSelection,
+                  activeOperator.fullName,
+                  activeOperator.role
+                )
+              );
+              setManagerPermStaffId(null);
+              onNotify('Accès du gérant mis à jour.', 'success');
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+            }
+          }}
+        >
+          <div className="max-h-[50vh] space-y-4 overflow-y-auto pr-1">
+            {[...new Set(PERMISSION_CATALOG.map((entry) => entry.group))].map((group) => (
+              <div key={group}>
+                <p className="text-xs font-bold uppercase tracking-wide text-ink/60">{group}</p>
+                <div className="mt-1.5 space-y-1.5">
+                  {PERMISSION_CATALOG.filter((entry) => entry.group === group).map((entry) => {
+                    const withinRole = ROLE_PERMISSION_MATRIX.manager.includes(entry.permission);
+                    const checked = managerPermSelection.includes(entry.permission);
+                    return (
+                      <label
+                        key={entry.permission}
+                        className={`flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink ${
+                          withinRole ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-primary"
+                          checked={checked}
+                          disabled={!withinRole}
+                          onChange={(e) =>
+                            setManagerPermSelection((prev) =>
+                              e.target.checked
+                                ? [...prev, entry.permission]
+                                : prev.filter((p) => p !== entry.permission)
+                            )
+                          }
+                        />
+                        <span className="flex-1">{entry.label}</span>
+                        {!withinRole && (
+                          <span className="text-[10px] font-medium text-ink/60">Hors rôle Gérant</span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            <MotionButton type="button" variant="secondary" onClick={() => setManagerPermStaffId(null)}>
+              Annuler
+            </MotionButton>
+            <MotionButton type="submit" variant="accent">
+              Enregistrer les accès
+            </MotionButton>
+          </div>
         </form>
       </ModalDialog>
 
@@ -2670,6 +2792,14 @@ export function SalonDashboard({
           </form>
         </div>
       </DrawerSheet>
+
+      {/* Widget PowerUp sticky : se masque sur le côté droit après chaque exécution */}
+      <PowerUpStickyWidget
+        db={db}
+        establishmentId={establishment.id}
+        operatorId={activeOperator.id}
+        onOpenTasks={() => setSection('tasks')}
+      />
     </div>
   );
 }

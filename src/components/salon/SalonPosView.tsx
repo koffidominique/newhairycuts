@@ -14,6 +14,7 @@ import type {
   HairyCutDatabase,
   PaymentMethod,
   SeatStatus,
+  StaffMember,
   TicketRecord,
 } from '../../types/domain';
 import { hasPermission } from '../../config/permissions';
@@ -42,6 +43,8 @@ interface SalonPosViewProps {
   establishment: Establishment;
   operatorName: string;
   operatorRole: EstablishmentRole;
+  /** Membre complet : permet de tenir compte des accès personnalisés (Gérant). */
+  operatorStaff?: StaffMember | null;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
   /** Si présent, la vente est encaissée via l'API serveur (prix relus côté serveur). */
@@ -54,6 +57,7 @@ export function SalonPosView({
   establishment,
   operatorName,
   operatorRole,
+  operatorStaff,
   onUpdateDb,
   onNotify,
   authToken,
@@ -75,8 +79,8 @@ export function SalonPosView({
   const [secondaryAmount, setSecondaryAmount] = useState(0);
   const [receiptTicket, setReceiptTicket] = useState<TicketRecord | null>(null);
 
-  const canDiscount = hasPermission(operatorRole, 'sales.discount');
-  const canValidate = hasPermission(operatorRole, 'sales.validate');
+  const canDiscount = hasPermission(operatorRole, 'sales.discount', operatorStaff);
+  const canValidate = hasPermission(operatorRole, 'sales.validate', operatorStaff);
 
   const seats = useMemo(
     () => db.seats.filter((s) => s.establishmentId === establishment.id),

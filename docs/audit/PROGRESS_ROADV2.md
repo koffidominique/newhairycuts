@@ -662,3 +662,21 @@ aucun secret ne transite par le dépôt ni par le chat.
   (un ancien client sans ces collections ne les efface pas).
 - Vérifié : typecheck, 121/121 tests (dont `recurringTasks` 14), build, smoke
   du bundle production (health, statique, 404 JSON).
+
+## Gérant à accès personnalisés + widget PowerUp sticky (2026-12-30)
+
+- Rôle Gérant (`manager`) : le Propriétaire définit ses fonctionnalités depuis
+  l'écran Équipe → « Accès du gérant » (modale groupée par domaine). Les accès
+  sont stockés sur le membre (`customPermissions`, restrictif : jamais au-delà
+  de la matrice du rôle, comme les adhésions serveur). Tableau vide = aucun accès.
+- Effets : navigation du dashboard filtrée pour le gérant selon les sections
+  accordées (retour automatique aux Tâches si la section courante est retirée),
+  POS tenant compte des accès (remises/validation), messagerie et tâches/power-ups
+  toujours ouverts à toute l'équipe. Seul l'owner peut modifier ces accès (audit).
+- La gérante de démo (Cocody, PIN 7777) démarre sans Finances/Équipe/Paramètres.
+- Widget PowerUp sticky collé au bord droit du dashboard salon : solde ⚡,
+  niveau et état du boost. Après l'exécution d'une tâche ou l'achat d'un boost,
+  il jaillit avec le montant (+X / −30 ⚡) puis se replie et se masque sur le
+  côté droit, ne laissant que l'onglet cliquable.
+- Vérifié : typecheck, 133/133 tests (dont `managerPermissions` 12), build,
+  smoke bundle production.

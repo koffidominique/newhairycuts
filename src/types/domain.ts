@@ -169,6 +169,13 @@ export interface StaffMember {
   pinHash: string;
   failedPinAttempts: number;
   pinLocked: boolean;
+  /**
+   * Accès personnalisés définis par le Propriétaire — en pratique pour le rôle
+   * Gérant (« manager ») : quand ce tableau est défini, il restreint la matrice
+   * du rôle (principe du moindre privilège, comme les customPermissions des
+   * adhésions serveur). Un tableau vide = aucun accès.
+   */
+  customPermissions?: Permission[];
   serviceCommissionRate: number; // integer %
   productCommissionRate: number; // integer %
   active: boolean;

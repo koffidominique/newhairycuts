@@ -179,6 +179,9 @@ export function SalonTasksView({ db, establishment, operatorId, onUpdateDb, onNo
           todayIso: today,
         })
       );
+      window.dispatchEvent(
+        new CustomEvent('hc-powerup-burst', { detail: { amount: earnedFor(view) } })
+      );
       onNotify(
         `« ${view.task.title} » validée : +${earnedFor(view)} ⚡ pour ${operator.fullName.split(' ')[0]}.`,
         'success'
@@ -212,6 +215,9 @@ export function SalonTasksView({ db, establishment, operatorId, onUpdateDb, onNo
           staffName: operator.fullName,
           staffRole: operator.role,
         })
+      );
+      window.dispatchEvent(
+        new CustomEvent('hc-powerup-burst', { detail: { amount: -VISIBILITY_BOOST_COST_POWERUPS } })
       );
       onNotify(
         `Salon boosté : en tête de la recherche publique pendant ${VISIBILITY_BOOST_DURATION_HOURS} h.`,
