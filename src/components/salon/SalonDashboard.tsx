@@ -128,7 +128,7 @@ import {
   type OrganizationEntitlements,
 } from '../../domain/entitlements';
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
-import { computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
+import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -1102,9 +1102,27 @@ export function SalonDashboard({
                   <ElevatedCard interactive={false} className="p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold">Pilotage réseau — {organization?.name}</h3>
-                      <p className="text-xs font-mono tabular-nums text-ink">
-                        Total encaissé {formatXof(networkStats.totals.collectedXof)} · {networkStats.totals.paidTickets} ticket(s) soldé(s) · {networkStats.totals.activeStaff} collaborateur(s)
-                      </p>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <p className="text-xs font-mono tabular-nums text-ink">
+                          Total encaissé {formatXof(networkStats.totals.collectedXof)} · {networkStats.totals.paidTickets} ticket(s) soldé(s) · {networkStats.totals.activeStaff} collaborateur(s)
+                        </p>
+                        <MotionButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            const report = buildNetworkReportRows(networkStats);
+                            exportRowsToCsv(
+                              `hairycut-rapport-reseau-${todayIsoDate()}.csv`,
+                              report.headers,
+                              report.rows
+                            );
+                            onNotify('Rapport réseau consolidé exporté en CSV.', 'success');
+                          }}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Rapport réseau CSV
+                        </MotionButton>
+                      </div>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[640px] text-sm">

@@ -76,10 +76,10 @@ describe('Migrations SQL versionnées & isolation multi-tenant RLS (RoaDV2 §4.1
 
   it('applique toutes les migrations de façon idempotente sans altérer les données existantes', async () => {
     const first = await runMigrations(db);
-    expect(first.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(first.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     const second = await runMigrations(db);
     expect(second).toEqual([]);
-    expect((await listAppliedMigrations(db)).length).toBe(11);
+    expect((await listAppliedMigrations(db)).length).toBe(12);
 
     const legacy = await db.query<{ payload: { legacy: string } }>(
       'SELECT payload FROM hairycut_app.app_state WHERE id = 1'

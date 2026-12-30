@@ -8,10 +8,12 @@
  *
  * Sans jeton de session (mode démo local), aucun appel serveur n'est simulé :
  * un avis explique que les invitations requièrent un compte connecté.
- * Le lien d'invitation (jeton) n'est affiché qu'une fois, à la création.
+ * Quand un prestataire e-mail est configuré sur le serveur, le lien part
+ * directement à la personne invitée ; sinon il est affiché une seule fois
+ * au Propriétaire, qui le transmet manuellement.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, KeyRound, MailPlus, ShieldCheck, UserX } from 'lucide-react';
+import { Copy, KeyRound, MailPlus, Send, ShieldCheck, UserX } from 'lucide-react';
 import type { Establishment, Permission } from '../../types/domain';
 import type { OrganizationEntitlements } from '../../domain/entitlements';
 import { isQuotaAvailable } from '../../domain/entitlements';
@@ -20,11 +22,14 @@ import {
   createManagerInvitation,
   listManagerInvitations,
   fetchOrganizationManagers,
+  resendManagerInvitation,
   revokeManagerInvitation,
   revokeManagerSessions,
   setManagerCustomPermissions,
   setManagerMembershipActive,
   type ManagerInvitationDto,
+  type ManagerInvitationEmailOutcome,
+  type ManagerInvitationEmailStatus,
   type ManagerSummaryDto,
 } from '../../services/tenantApiClient';
 import { ElevatedCard, INPUT_CLASS, LABEL_CLASS, MotionButton } from '../ui/MotionPrimitives';
@@ -60,7 +65,12 @@ export function ManagerAccountsPanel({
   const [email, setEmail] = useState('');
   const [permSelection, setPermSelection] = useState<Permission[]>([]);
   const [busy, setBusy] = useState(false);
-  const [createdLink, setCreatedLink] = useState<{ email: string; link: string } | null>(null);
+  const [createdLink, setCreatedLink] = useState<{
+    email: string;
+    link: string;
+    emailStatus: ManagerInvitationEmailStatus;
+    emailError: string | null;
+  } | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editingPerms, setEditingPerms] = useState<Permission[]>([]);
 
@@ -104,6 +114,21 @@ export function ManagerAccountsPanel({
     setList(list.includes(permission) ? list.filter((p) => p !== permission) : [...list, permission]);
   };
 
+  function applyInvitationOutcome(email: string, outcome: ManagerInvitationEmailOutcome, token: string) {
+    if (outcome.status === 'sent') {
+      setCreatedLink(null);
+      onNotify(`Invitation envoyée par e-mail à ${email}. La personne invitée définit son mot de passe via le lien reçu.`, 'success');
+      return;
+    }
+    const link = `${window.location.origin}${window.location.pathname}#/manager-invitation?t=${token}`;
+    setCreatedLink({ email, link, emailStatus: outcome.status, emailError: outcome.error });
+    if (outcome.status === 'failed') {
+      onNotify(`E-mail non envoyé (${outcome.error ?? 'erreur du prestataire'}) : transmettez le lien ci-dessous à ${email}.`, 'error');
+    } else {
+      onNotify('Invitation créée. Envoi e-mail non configuré sur le serveur : transmettez le lien ci-dessous.', 'info');
+    }
+  }
+
   async function handleInvite() {
     if (!userToken) return;
     setBusy(true);
@@ -114,11 +139,9 @@ export function ManagerAccountsPanel({
         // Aucune case cochée = matrice complète du rôle Gérant (restrictif uniquement).
         customPermissions: permSelection.length > 0 ? permSelection : undefined,
       });
-      const link = `${window.location.origin}${window.location.pathname}#/manager-invitation?t=${res.token}`;
-      setCreatedLink({ email: res.invitation.email, link });
+      applyInvitationOutcome(res.invitation.email, res.email, res.token);
       setEmail('');
       setPermSelection([]);
-      onNotify('Invitation Gérante créée. Transmettez le lien à la personne invitée.', 'success');
       await reload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Création de l’invitation impossible.', 'error');
@@ -136,6 +159,20 @@ export function ManagerAccountsPanel({
       await reload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Révocation impossible.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResend(invitationId: string) {
+    if (!userToken) return;
+    setBusy(true);
+    try {
+      const res = await resendManagerInvitation(userToken, organizationId, invitationId);
+      applyInvitationOutcome(res.invitation.email, res.email, res.token);
+      await reload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Renvoi de l’invitation impossible.', 'error');
     } finally {
       setBusy(false);
     }
@@ -205,7 +242,8 @@ export function ManagerAccountsPanel({
           </h3>
           <p className="text-xs text-ink mt-1 max-w-xl">
             Un Gérant « compte utilisateur » se connecte avec son e-mail et un mot de passe (pas de PIN).
-            Il est invité par le propriétaire avec un lien à usage unique valable 48 h.
+            Il est invité par le propriétaire : le lien à usage unique (48 h) lui est envoyé par e-mail
+            quand le serveur est configuré, sinon le propriétaire le transmet manuellement.
           </p>
         </div>
         {entitlements.quotas && (
@@ -280,7 +318,10 @@ export function ManagerAccountsPanel({
             {createdLink && (
               <div className="rounded-lg border border-dashed border-line px-3.5 py-3 space-y-2">
                 <p className="text-xs font-semibold">
-                  Lien d’invitation pour {createdLink.email} (valable 48 h, à usage unique) — copiez-le maintenant, il ne sera plus réaffiché :
+                  {createdLink.emailStatus === 'failed'
+                    ? `E-mail non envoyé${createdLink.emailError ? ` (${createdLink.emailError})` : ''} — transmettez ce lien à ${createdLink.email} :`
+                    : `Envoi e-mail non configuré sur le serveur — transmettez ce lien à ${createdLink.email} :`}{' '}
+                  (valable 48 h, à usage unique — copiez-le maintenant, il ne sera plus réaffiché)
                 </p>
                 <div className="flex items-center gap-2">
                   <input readOnly value={createdLink.link} className={`${INPUT_CLASS} font-mono text-[11px]`} onFocus={(e) => e.currentTarget.select()} />
@@ -306,12 +347,26 @@ export function ManagerAccountsPanel({
                     <span className="font-medium">{invitation.email}</span>
                     <span className="text-xs text-ink ml-2">
                       {STATUS_LABELS[invitation.status]} · expire le {formatDateTimeFr(invitation.expiresAt)}
+                      {invitation.status === 'pending' && invitation.emailStatus === 'sent' && (
+                        <> · <span className="font-semibold">e-mail envoyé{invitation.emailSentAt ? ` le ${formatDateTimeFr(invitation.emailSentAt)}` : ''}</span></>
+                      )}
+                      {invitation.status === 'pending' && invitation.emailStatus === 'failed' && (
+                        <> · <span className="text-danger font-semibold">e-mail non envoyé</span></>
+                      )}
+                      {invitation.status === 'pending' && (!invitation.emailStatus || invitation.emailStatus === 'not_configured') && (
+                        <> · e-mail non configuré</>
+                      )}
                     </span>
                   </div>
                   {invitation.status === 'pending' && (
-                    <MotionButton variant="secondary" size="sm" disabled={busy} onClick={() => void handleRevoke(invitation.id)}>
-                      <UserX className="w-3.5 h-3.5" /> Révoquer
-                    </MotionButton>
+                    <div className="flex flex-wrap gap-1.5">
+                      <MotionButton variant="secondary" size="sm" disabled={busy} onClick={() => void handleResend(invitation.id)}>
+                        <Send className="w-3.5 h-3.5" /> Renvoyer
+                      </MotionButton>
+                      <MotionButton variant="secondary" size="sm" disabled={busy} onClick={() => void handleRevoke(invitation.id)}>
+                        <UserX className="w-3.5 h-3.5" /> Révoquer
+                      </MotionButton>
+                    </div>
                   )}
                 </div>
               ))

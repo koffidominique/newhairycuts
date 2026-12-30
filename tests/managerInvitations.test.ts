@@ -8,6 +8,7 @@ import {
   listManagerInvitationsOnServer,
   listOrganizationManagersOnServer,
   previewManagerInvitationOnServer,
+  resendManagerInvitationOnServer,
   revokeManagerInvitationOnServer,
   setManagerCustomPermissionsOnServer,
   setManagerMembershipActiveOnServer,
@@ -62,7 +63,7 @@ function establishmentFixture(id: string, organizationId: string, name: string) 
 }
 
 function payloadFixture(): HairyCutDatabase {
-  const org = (id: string, name: string, ownerUserId: string, planId: 'pro' | 'reseau' | 'essentiel') => ({
+  const org = (id: string, name: string, ownerUserId: string, planId: string) => ({
     id,
     name,
     ownerUserId,
@@ -79,11 +80,13 @@ function payloadFixture(): HairyCutDatabase {
       org('org_m', 'Org M', 'usr_owner_m', 'pro'),
       org('org_q', 'Org Q', 'usr_owner_q', 'reseau'),
       org('org_f', 'Org F', 'usr_owner_f', 'essentiel'),
+      org('org_r', 'Org R', 'usr_owner_r', 'pro_mail'),
     ],
     establishments: [
       establishmentFixture('est_m', 'org_m', 'Salon M'),
       establishmentFixture('est_q', 'org_q', 'Salon Q'),
       establishmentFixture('est_f', 'org_f', 'Salon F'),
+      establishmentFixture('est_r', 'org_r', 'Salon R'),
     ],
     staff: [],
     services: [],
@@ -119,6 +122,13 @@ function payloadFixture(): HairyCutDatabase {
         marketplaceEnabled: false, advancedReportsEnabled: false,
         visible: true, sortOrder: 2, version: 1,
       },
+      {
+        id: 'pro_mail', name: 'Pro Mail', description: '', monthlyPriceXof: 29_900, trialDays: 14,
+        maxEstablishments: 3, maxStaff: 20, maxManagerAccounts: 5,
+        features: ['pos', 'team.basic', 'manager.accounts'],
+        marketplaceEnabled: false, advancedReportsEnabled: false,
+        visible: true, sortOrder: 5, version: 1,
+      },
     ],
     paymentRequests: [],
     supportTickets: [],
@@ -129,7 +139,7 @@ function payloadFixture(): HairyCutDatabase {
       timezone: 'Africa/Abidjan', marketplaceCommissionRate: 40, deliveryFeeXof: 1000, maintenanceMode: false,
     },
     idempotencyKeys: [],
-    cashSessionOpenByEst: { est_m: null, est_q: null, est_f: null },
+    cashSessionOpenByEst: { est_m: null, est_q: null, est_f: null, est_r: null },
   } as unknown as HairyCutDatabase;
 }
 
@@ -152,7 +162,8 @@ describe('Invitations Gérants : jeton unique, quota réservé, gestion Owner (P
          ('usr_owner_q', 'Owner Q', 'owner.q@salon.ci', '', 'customer', 'active', 'x'),
          ('usr_mgr_q', 'Manager Q', 'mgr.q@salon.ci', '', 'customer', 'active', 'x'),
          ('usr_owner_f', 'Owner F', 'owner.f@salon.ci', '', 'customer', 'active', 'x'),
-         ('usr_plain', 'Plain User', 'plain@salon.ci', '', 'customer', 'active', 'x')`
+         ('usr_plain', 'Plain User', 'plain@salon.ci', '', 'customer', 'active', 'x'),
+         ('usr_owner_r', 'Owner R', 'owner.r@salon.ci', '', 'customer', 'active', 'x')`
     );
     await db.query(
       `INSERT INTO hairycut_app.organizations
@@ -160,7 +171,8 @@ describe('Invitations Gérants : jeton unique, quota réservé, gestion Owner (P
        VALUES
          ('org_m', 'Org M', 'usr_owner_m', 'pro', 'active', NOW() + INTERVAL '20 days', 5, 'active'),
          ('org_q', 'Org Q', 'usr_owner_q', 'reseau', 'active', NOW() + INTERVAL '20 days', 5, 'active'),
-         ('org_f', 'Org F', 'usr_owner_f', 'essentiel', 'active', NOW() + INTERVAL '20 days', 5, 'active')`
+         ('org_f', 'Org F', 'usr_owner_f', 'essentiel', 'active', NOW() + INTERVAL '20 days', 5, 'active'),
+         ('org_r', 'Org R', 'usr_owner_r', 'pro_mail', 'active', NOW() + INTERVAL '20 days', 5, 'active')`
     );
     await db.query(
       `INSERT INTO hairycut_app.establishments
@@ -169,7 +181,8 @@ describe('Invitations Gérants : jeton unique, quota réservé, gestion Owner (P
        VALUES
          ('est_m', 'org_m', 'Salon M', 'salon-m', '', '', '', 'Rue M', 'Cocody', 'Abidjan', 'Côte d''Ivoire', 3, TRUE, 'active', 30, 10),
          ('est_q', 'org_q', 'Salon Q', 'salon-q', '', '', '', 'Rue Q', 'Cocody', 'Abidjan', 'Côte d''Ivoire', 3, TRUE, 'active', 30, 10),
-         ('est_f', 'org_f', 'Salon F', 'salon-f', '', '', '', 'Rue F', 'Cocody', 'Abidjan', 'Côte d''Ivoire', 3, TRUE, 'active', 30, 10)`
+         ('est_f', 'org_f', 'Salon F', 'salon-f', '', '', '', 'Rue F', 'Cocody', 'Abidjan', 'Côte d''Ivoire', 3, TRUE, 'active', 30, 10),
+         ('est_r', 'org_r', 'Salon R', 'salon-r', '', '', '', 'Rue R', 'Cocody', 'Abidjan', 'Côte d''Ivoire', 3, TRUE, 'active', 30, 10)`
     );
     await db.query(
       `INSERT INTO hairycut_app.user_tenant_memberships
@@ -178,7 +191,8 @@ describe('Invitations Gérants : jeton unique, quota réservé, gestion Owner (P
          ('mem_m_owner', 'usr_owner_m', 'est_m', 'org_m', 'owner', '{}', TRUE),
          ('mem_q_owner', 'usr_owner_q', 'est_q', 'org_q', 'owner', '{}', TRUE),
          ('mem_q_mgr', 'usr_mgr_q', 'est_q', 'org_q', 'manager', '{}', TRUE),
-         ('mem_f_owner', 'usr_owner_f', 'est_f', 'org_f', 'owner', '{}', TRUE)`
+         ('mem_f_owner', 'usr_owner_f', 'est_f', 'org_f', 'owner', '{}', TRUE),
+         ('mem_r_owner', 'usr_owner_r', 'est_r', 'org_r', 'owner', '{}', TRUE)`
     );
     await db.query('INSERT INTO hairycut_app.app_state (id, payload) VALUES (1, $1::jsonb)', [
       JSON.stringify(payloadFixture()),
@@ -393,5 +407,136 @@ describe('Invitations Gérants : jeton unique, quota réservé, gestion Owner (P
     expect(reactivated.ok).toBe(true);
     const membershipsNow = await getMembershipsForUser(db, firstManagerUserId);
     expect(membershipsNow.some((m) => m.organizationId === 'org_m' && m.roleCode === 'manager')).toBe(true);
+  });
+
+  // --- Remise e-mail réelle (prestataire injecté) + renvoi ---
+  const ownerR = { id: 'usr_owner_r', fullName: 'Owner R', email: 'owner.r@salon.ci' };
+  type MailCall = { to: string; subject: string; text?: string; html?: string };
+  const okMailer = (calls: MailCall[]) => async (input: MailCall) => {
+    calls.push(input);
+    return { ok: true as const, provider: 'resend' as const, providerMessageId: 're_test_1', simulated: false as const, error: null };
+  };
+  const failingMailer = (calls: MailCall[]) => async (input: MailCall) => {
+    calls.push(input);
+    return { ok: false as const, provider: 'resend' as const, providerMessageId: null, simulated: false as const, error: 'HTTP 422 — destinataire rejeté' };
+  };
+  const noneMailer = async () => ({
+    ok: false as const,
+    provider: 'none' as const,
+    providerMessageId: null,
+    simulated: false as const,
+    error: 'Aucun prestataire e-mail configuré.',
+  });
+
+  it('e-mail réel : le lien d’acceptation est adressé à la personne invitée, statut persisté', async () => {
+    const calls: MailCall[] = [];
+    const created = await createManagerInvitationOnServer(
+      db,
+      'org_r',
+      ownerR,
+      { establishmentId: 'est_r', email: 'future@salon.ci' },
+      { sendEmail: okMailer(calls), publicBaseUrl: 'https://app.example/' }
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(calls).toHaveLength(1);
+    expect(calls[0].to).toBe('future@salon.ci');
+    expect(calls[0].subject).toContain('Salon R');
+    expect(calls[0].text).toContain(`https://app.example/#/manager-invitation?t=${created.token}`);
+    expect(created.email).toMatchObject({ status: 'sent', provider: 'resend' });
+    expect(created.invitation.emailStatus).toBe('sent');
+    expect(created.invitation.emailAttempts).toBe(1);
+    expect(created.invitation.emailSentAt).not.toBeNull();
+
+    const listed = await listManagerInvitationsOnServer(db, 'org_r', ownerR);
+    expect(listed.ok).toBe(true);
+    if (listed.ok) {
+      const found = listed.invitations.find((i) => i.id === created.invitation.id);
+      expect(found?.emailStatus).toBe('sent');
+    }
+  });
+
+  it('échec prestataire : invitation toujours valide, lien retourné au Owner', async () => {
+    const calls: MailCall[] = [];
+    const created = await createManagerInvitationOnServer(
+      db,
+      'org_r',
+      ownerR,
+      { establishmentId: 'est_r', email: 'echec@salon.ci' },
+      { sendEmail: failingMailer(calls), publicBaseUrl: 'https://app.example' }
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.email.status).toBe('failed');
+    expect(created.email.error).toContain('422');
+    expect(created.invitation.emailStatus).toBe('failed');
+    expect(created.invitation.status).toBe('pending');
+    const preview = await previewManagerInvitationOnServer(db, created.token);
+    expect(preview.ok && preview.preview.status === 'pending').toBe(true);
+  });
+
+  it('sans prestataire configuré : statut not_configured, aucun envoi simulé', async () => {
+    const created = await createManagerInvitationOnServer(
+      db,
+      'org_r',
+      ownerR,
+      { establishmentId: 'est_r', email: 'manuel@salon.ci' },
+      { sendEmail: noneMailer, publicBaseUrl: 'https://app.example' }
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.email.status).toBe('not_configured');
+    expect(created.invitation.emailStatus).toBe('not_configured');
+    expect(created.token.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('renvoi : ancien lien révoqué, nouveau jeton émis et e-mail ré-envoyé', async () => {
+    const firstCalls: MailCall[] = [];
+    const created = await createManagerInvitationOnServer(
+      db,
+      'org_r',
+      ownerR,
+      { establishmentId: 'est_r', email: 'renvoi@salon.ci' },
+      { sendEmail: okMailer(firstCalls), publicBaseUrl: 'https://app.example' }
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const resendCalls: MailCall[] = [];
+    const resent = await resendManagerInvitationOnServer(db, 'org_r', created.invitation.id, ownerR, {
+      sendEmail: okMailer(resendCalls),
+      publicBaseUrl: 'https://app.example',
+    });
+    expect(resent.ok).toBe(true);
+    if (!resent.ok) return;
+    expect(resent.token).not.toBe(created.token);
+    expect(resent.invitation.id).not.toBe(created.invitation.id);
+    expect(resent.invitation.email).toBe('renvoi@salon.ci');
+    expect(resent.invitation.emailStatus).toBe('sent');
+    expect(resendCalls).toHaveLength(1);
+    expect(resendCalls[0].text).toContain(resent.token);
+
+    const oldPreview = await previewManagerInvitationOnServer(db, created.token);
+    expect(oldPreview.ok && oldPreview.preview.status === 'revoked').toBe(true);
+    const newPreview = await previewManagerInvitationOnServer(db, resent.token);
+    expect(newPreview.ok && newPreview.preview.status === 'pending').toBe(true);
+
+    const again = await resendManagerInvitationOnServer(db, 'org_r', created.invitation.id, ownerR, {
+      sendEmail: okMailer([]),
+      publicBaseUrl: 'https://app.example',
+    });
+    expect(again).toMatchObject({ ok: false, code: 'INVALID_TRANSITION' });
+
+    const asNonOwner = await resendManagerInvitationOnServer(db, 'org_r', resent.invitation.id, plainUser, {
+      sendEmail: okMailer([]),
+      publicBaseUrl: 'https://app.example',
+    });
+    expect(asNonOwner).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+
+    const unknown = await resendManagerInvitationOnServer(db, 'org_r', 'mgrinv_absent', ownerR, {
+      sendEmail: okMailer([]),
+      publicBaseUrl: 'https://app.example',
+    });
+    expect(unknown).toMatchObject({ ok: false, code: 'NOT_FOUND' });
   });
 });

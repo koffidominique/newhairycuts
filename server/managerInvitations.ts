@@ -6,9 +6,11 @@
  * mot de passe, membership `user_tenant_memberships`), jamais un opérateur
  * local à PIN. Ce module couvre :
  * - l'invitation par jeton à usage unique (48 h, SHA-256 stocké, réservation
- *   d'une place du quota `maxManagerAccounts`) — aucun envoi d'e-mail n'est
- *   simulé : sans prestataire e-mail configuré, le jeton n'est retourné
- *   qu'une fois au Propriétaire qui le transmet ;
+ *   d'une place du quota `maxManagerAccounts`) — l'e-mail d'acceptation est
+ *   réellement envoyé via le prestataire configuré (`server/email.ts` :
+ *   Resend, Brevo ou passerelle générique) ; sans prestataire configuré,
+ *   AUCUN envoi n'est simulé : le jeton n'est retourné qu'une fois au
+ *   Propriétaire, qui transmet le lien manuellement ;
  * - l'acceptation transactionnelle (création du compte ou rattachement d'un
  *   compte existant vérifié par e-mail) ;
  * - la gestion par le Owner : suspension/réactivation des memberships,
@@ -18,6 +20,13 @@
 import type { Database, DbClient } from './db.ts';
 import { NEON_SCHEMA } from './neonDb.ts';
 import { getMembershipsForUser, type SessionMembership } from './userAuth.ts';
+import {
+  buildManagerInvitationEmail,
+  getEmailConfig,
+  sendEmail as sendTransactionalEmail,
+  type EmailSendInput,
+  type EmailSendResult,
+} from './email.ts';
 import { generateRawToken, hashPassword, hashToken } from './passwords.ts';
 import { hasEstablishmentPermission } from '../src/domain/permissions.ts';
 import {
@@ -34,6 +43,8 @@ import type { Permission } from '../src/types/domain.ts';
 
 export const MANAGER_INVITATION_TTL_MS = 48 * 3600_000;
 
+export type ManagerInvitationEmailStatus = 'pending' | 'sent' | 'failed' | 'not_configured';
+
 export interface ManagerInvitationDto {
   id: string;
   organizationId: string;
@@ -44,6 +55,11 @@ export interface ManagerInvitationDto {
   expiresAt: string;
   createdAt: string;
   acceptedAt: string | null;
+  /** Remise e-mail : `sent` uniquement si le prestataire a accepté le message. */
+  emailStatus: ManagerInvitationEmailStatus;
+  emailProvider: string;
+  emailSentAt: string | null;
+  emailAttempts: number;
 }
 
 export interface ManagerInvitationPreviewDto {
@@ -86,12 +102,21 @@ interface InvitationRow {
   accepted_user_id: string | null;
   accepted_at: Date | null;
   created_at: Date;
+  email_delivery_status: string | null;
+  email_provider: string | null;
+  email_provider_message_id: string | null;
+  email_sent_at: Date | null;
+  email_attempted_at: Date | null;
+  email_attempts: number | null;
+  email_error: string | null;
 }
 
 const INVITATION_COLUMNS = `
   id, organization_id, establishment_id, invited_email, token_hash, role_code,
   custom_permissions, status, invited_by_user_id, invited_by_name,
-  expires_at, accepted_user_id, accepted_at, created_at`;
+  expires_at, accepted_user_id, accepted_at, created_at,
+  email_delivery_status, email_provider, email_provider_message_id,
+  email_sent_at, email_attempted_at, email_attempts, email_error`;
 
 function withBypassTx<T>(db: Database, fn: (client: DbClient) => Promise<T>): Promise<T> {
   return db.withTransaction(async (client) => {
@@ -126,7 +151,140 @@ function invitationRowToDto(row: InvitationRow): ManagerInvitationDto {
     expiresAt: new Date(row.expires_at).toISOString(),
     createdAt: new Date(row.created_at).toISOString(),
     acceptedAt: row.accepted_at ? new Date(row.accepted_at).toISOString() : null,
+    emailStatus: (['pending', 'sent', 'failed', 'not_configured'].includes(row.email_delivery_status ?? '')
+      ? row.email_delivery_status
+      : 'not_configured') as ManagerInvitationEmailStatus,
+    emailProvider: row.email_provider ?? '',
+    emailSentAt: row.email_sent_at ? new Date(row.email_sent_at).toISOString() : null,
+    emailAttempts: Number(row.email_attempts ?? 0),
   };
+}
+
+/** Dépendances injectables de la remise e-mail (URL publique, tests). */
+export interface ManagerInvitationDeliveryDeps {
+  sendEmail?: (input: EmailSendInput) => Promise<EmailSendResult>;
+  publicBaseUrl?: string;
+}
+
+export interface ManagerInvitationEmailOutcome {
+  status: ManagerInvitationEmailStatus;
+  provider: string;
+  providerMessageId: string | null;
+  error: string | null;
+}
+
+function buildManagerAcceptUrl(publicBaseUrl: string | undefined, token: string): string | null {
+  const base = publicBaseUrl?.trim().replace(/\/+$/, '');
+  return base ? `${base}/#/manager-invitation?t=${token}` : null;
+}
+
+/**
+ * Tente l'envoi réel de l'e-mail d'invitation (hors transaction DB) puis
+ * persiste le résultat sur la ligne. Un échec prestataire ne fait jamais
+ * échouer la création : l'invitation reste valide et son lien est retourné
+ * au Propriétaire pour transmission manuelle.
+ */
+async function deliverManagerInvitationEmail(
+  db: Database,
+  row: Pick<InvitationRow, 'id' | 'invited_email' | 'expires_at'>,
+  names: { organizationName: string; establishmentName: string; invitedByName: string },
+  token: string,
+  deps: ManagerInvitationDeliveryDeps | undefined
+): Promise<ManagerInvitationEmailOutcome> {
+  const acceptUrl = buildManagerAcceptUrl(deps?.publicBaseUrl, token);
+  const sender = deps?.sendEmail ?? sendTransactionalEmail;
+  let result: EmailSendResult;
+  if (!acceptUrl) {
+    result = {
+      ok: false,
+      provider: 'none',
+      providerMessageId: null,
+      simulated: false,
+      error: 'URL publique de l’application non configurée (APP_PUBLIC_URL).',
+    };
+  } else {
+    const content = buildManagerInvitationEmail({
+      organizationName: names.organizationName,
+      establishmentName: names.establishmentName,
+      invitedByName: names.invitedByName,
+      acceptUrl,
+      expiresAtLabel: new Date(row.expires_at).toLocaleString('fr-FR'),
+    });
+    try {
+      result = await sender({
+        to: row.invited_email,
+        subject: content.subject,
+        html: content.html,
+        text: content.text,
+        idempotencyKey: row.id,
+      });
+    } catch (err) {
+      result = {
+        ok: false,
+        provider: getEmailConfig().provider,
+        providerMessageId: null,
+        simulated: false,
+        error: err instanceof Error ? err.message : 'Erreur réseau inconnue lors de l’envoi e-mail.',
+      };
+    }
+  }
+  const status: ManagerInvitationEmailStatus = result.ok
+    ? 'sent'
+    : result.provider === 'none'
+      ? 'not_configured'
+      : 'failed';
+  await withBypassTx(db, async (client) => {
+    await client.query(
+      `UPDATE ${NEON_SCHEMA}.manager_invitations
+       SET email_delivery_status = $2, email_provider = $3, email_provider_message_id = $4,
+           email_sent_at = $5, email_attempted_at = NOW(),
+           email_attempts = email_attempts + 1, email_error = $6
+       WHERE id = $1`,
+      [
+        row.id,
+        status,
+        result.provider,
+        result.providerMessageId,
+        result.ok ? new Date().toISOString() : null,
+        result.ok ? null : (result.error ?? 'Échec d’envoi e-mail.').slice(0, 500),
+      ]
+    );
+  });
+  return {
+    status,
+    provider: result.provider,
+    providerMessageId: result.providerMessageId,
+    error: result.ok ? null : result.error,
+  };
+}
+
+async function loadInvitationRowById(db: Database, invitationId: string): Promise<InvitationRow | null> {
+  return withBypassTx(db, async (client) => {
+    const res = await client.query<InvitationRow>(
+      `SELECT ${INVITATION_COLUMNS} FROM ${NEON_SCHEMA}.manager_invitations WHERE id = $1`,
+      [invitationId]
+    );
+    return res.rows[0] ?? null;
+  });
+}
+
+async function loadInvitationNames(
+  db: Database,
+  row: Pick<InvitationRow, 'organization_id' | 'establishment_id'>
+): Promise<{ organizationName: string; establishmentName: string }> {
+  return withBypassTx(db, async (client) => {
+    const res = await client.query<{ organization_name: string; establishment_name: string }>(
+      `SELECT COALESCE(o.name, '') AS organization_name, COALESCE(e.name, '') AS establishment_name
+       FROM ${NEON_SCHEMA}.organizations o
+       LEFT JOIN ${NEON_SCHEMA}.establishments e ON e.id = $2
+       WHERE o.id = $1`,
+      [row.organization_id, row.establishment_id]
+    );
+    return {
+      organizationName: res.rows[0]?.organization_name ?? '',
+      establishmentName: res.rows[0]?.establishment_name ?? '',
+    };
+  });
 }
 
 /** Permissions personnalisées : sous-ensemble restrictif de la matrice Gérant. */
@@ -189,8 +347,11 @@ export async function createManagerInvitationOnServer(
   db: Database,
   organizationId: string,
   actor: TenantActor,
-  input: CreateManagerInvitationInput
-): Promise<TenantResourceResult<{ invitation: ManagerInvitationDto; token: string }>> {
+  input: CreateManagerInvitationInput,
+  deps?: ManagerInvitationDeliveryDeps
+): Promise<
+  TenantResourceResult<{ invitation: ManagerInvitationDto; token: string; email: ManagerInvitationEmailOutcome }>
+> {
   const owner = await requireOrganizationOwner(db, actor, organizationId);
   if (!owner) return fail('FORBIDDEN', FORBIDDEN_OWNER_MESSAGE);
 
@@ -218,7 +379,8 @@ export async function createManagerInvitationOnServer(
     return fail('FEATURE_NOT_INCLUDED', 'Le plan actuel n’inclut pas les comptes Gérants indépendants. Passez à un plan supérieur.');
   }
 
-  return withBypassTx(db, async (client) => {
+  const created: TenantResourceResult<{ invitationRow: InvitationRow; token: string }> =
+    await withBypassTx(db, async (client) => {
     // La place est réservée par l'invitation pending elle-même.
     const pending = await countPendingInvitations(client, organizationId);
     const used = managerAccountsUsed ?? entitlements.quotas.managers.used;
@@ -280,12 +442,28 @@ export async function createManagerInvitationOnServer(
       action: 'MANAGER_INVITED',
       entityType: 'manager_invitation',
       entityId: invitation.id,
-      details: `Invitation Gérante envoyée à ${email} pour ${establishment.name} (expire le ${invitation.expiresAt}).`,
+      details: `Invitation Gérante créée pour ${email} (${establishment.name}, expire le ${invitation.expiresAt}).`,
       establishmentId: establishment.id,
     });
-    // Le jeton en clair n'est retourné qu'ici, une seule fois, au Propriétaire.
-    return { ok: true, invitation, token };
+    // Le jeton en clair n'est retourné qu'ici, une seule fois, au Propriétaire
+    // (et adressé à la personne invitée par e-mail si un prestataire est configuré).
+    return { ok: true as const, invitationRow: row.rows[0], token };
   });
+  if (!created.ok) return created;
+
+  const outcome = await deliverManagerInvitationEmail(
+    db,
+    created.invitationRow,
+    {
+      organizationName: org.name,
+      establishmentName: establishment.name,
+      invitedByName: actor.fullName,
+    },
+    created.token,
+    deps
+  );
+  const freshRow = (await loadInvitationRowById(db, created.invitationRow.id)) ?? created.invitationRow;
+  return { ok: true as const, invitation: invitationRowToDto(freshRow), token: created.token, email: outcome };
 }
 
 export async function listManagerInvitationsOnServer(
@@ -333,6 +511,101 @@ export async function revokeManagerInvitationOnServer(
     });
     return { ok: true as const, invitation: invitationRowToDto(row) };
   });
+}
+
+/**
+ * Renvoie une invitation encore en attente : l'ancienne est révoquée et un
+ * NOUVEAU jeton est émis (le jeton en clair n'est jamais stocké, donc il est
+ * impossible de renvoyer le même lien), puis l'e-mail est relancé. La place
+ * de quota est préservée (révocation + création pending dans la même
+ * transaction). Réservé au Propriétaire.
+ */
+export async function resendManagerInvitationOnServer(
+  db: Database,
+  organizationId: string,
+  invitationId: string,
+  actor: TenantActor,
+  deps?: ManagerInvitationDeliveryDeps
+): Promise<
+  TenantResourceResult<{ invitation: ManagerInvitationDto; token: string; email: ManagerInvitationEmailOutcome }>
+> {
+  const owner = await requireOrganizationOwner(db, actor, organizationId);
+  if (!owner) return fail('FORBIDDEN', FORBIDDEN_OWNER_MESSAGE);
+
+  const created: TenantResourceResult<{ invitationRow: InvitationRow; token: string }> =
+    await withBypassTx(db, async (client) => {
+    const res = await client.query<InvitationRow>(
+      `SELECT ${INVITATION_COLUMNS} FROM ${NEON_SCHEMA}.manager_invitations
+       WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+      [invitationId, organizationId]
+    );
+    const previous = res.rows[0];
+    if (!previous) return fail('NOT_FOUND', 'Invitation introuvable dans cette organisation.');
+    if (previous.status !== 'pending') {
+      return fail(
+        'INVALID_TRANSITION',
+        'Seule une invitation en attente peut être renvoyée — créez-en une nouvelle sinon.'
+      );
+    }
+    if (new Date(previous.expires_at).getTime() < Date.now()) {
+      await client.query(
+        `UPDATE ${NEON_SCHEMA}.manager_invitations SET status = 'expired' WHERE id = $1 AND status = 'pending'`,
+        [previous.id]
+      );
+      return fail('INVALID_TRANSITION', 'Invitation expirée : créez une nouvelle invitation.');
+    }
+
+    const token = generateRawToken();
+    const expiresAt = new Date(Date.now() + MANAGER_INVITATION_TTL_MS);
+    await client.query(
+      `UPDATE ${NEON_SCHEMA}.manager_invitations SET status = 'revoked' WHERE id = $1 AND status = 'pending'`,
+      [previous.id]
+    );
+    const inserted = await client.query<InvitationRow>(
+      `INSERT INTO ${NEON_SCHEMA}.manager_invitations
+         (id, organization_id, establishment_id, invited_email, token_hash, role_code,
+          custom_permissions, status, invited_by_user_id, invited_by_name, expires_at)
+       VALUES ($1,$2,$3,$4,$5,'manager',$6,'pending',$7,$8,$9)
+       RETURNING ${INVITATION_COLUMNS}`,
+      [
+        newId('mgrinv'),
+        organizationId,
+        previous.establishment_id,
+        previous.invited_email,
+        hashToken(token),
+        Array.isArray(previous.custom_permissions) ? previous.custom_permissions : [],
+        actor.id,
+        actor.fullName,
+        expiresAt.toISOString(),
+      ]
+    );
+    const invitationRow = inserted.rows[0];
+    await insertRelationalAudit(client, {
+      actorName: actor.fullName,
+      actorRole: 'owner',
+      action: 'MANAGER_INVITATION_RESENT',
+      entityType: 'manager_invitation',
+      entityId: invitationRow.id,
+      details:
+        `Invitation Gérante renvoyée à ${previous.invited_email} ` +
+        `(nouveau lien à usage unique, expire le ${new Date(invitationRow.expires_at).toISOString()}). ` +
+        'L’ancienne invitation a été révoquée.',
+      establishmentId: previous.establishment_id,
+    });
+    return { ok: true as const, invitationRow, token };
+  });
+  if (!created.ok) return created;
+
+  const names = await loadInvitationNames(db, created.invitationRow);
+  const outcome = await deliverManagerInvitationEmail(
+    db,
+    created.invitationRow,
+    { ...names, invitedByName: actor.fullName },
+    created.token,
+    deps
+  );
+  const freshRow = (await loadInvitationRowById(db, created.invitationRow.id)) ?? created.invitationRow;
+  return { ok: true as const, invitation: invitationRowToDto(freshRow), token: created.token, email: outcome };
 }
 
 /**

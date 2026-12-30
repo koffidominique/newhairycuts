@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildNetworkReportRows,
   computeNetworkStats,
   computeOperatorPerformance,
 } from '../src/domain/networkStats';
@@ -112,5 +113,31 @@ describe('Performances d’équipe (team.advanced)', () => {
       expect.objectContaining({ fullName: 'Comptoir', collectedXof: 7_500 }),
     ]);
     expect(computeOperatorPerformance(dbFixture(), 'est_introuvable')).toEqual([]);
+  });
+});
+
+describe('Rapport réseau CSV (buildNetworkReportRows)', () => {
+  it('une ligne par établissement, statuts traduits, ligne TOTAL finale', () => {
+    const stats = computeNetworkStats(dbFixture(), 'org_1');
+    const report = buildNetworkReportRows(stats);
+    expect(report.headers).toEqual([
+      'Établissement',
+      'Commune',
+      'Statut',
+      'Tickets soldés',
+      'Encaissé (XOF)',
+      'Rendez-vous',
+      'Équipe active',
+      'Produits',
+    ]);
+    expect(report.rows).toHaveLength(3);
+    expect(report.rows[0]).toEqual(['Salon Centre', 'Plateau', 'Publié', 2, 35_000, 2, 1, 1]);
+    expect(report.rows[1][2]).toBe('Brouillon');
+    expect(report.rows[2]).toEqual(['TOTAL', '', '', 3, 42_500, 3, 2, 3]);
+  });
+
+  it('organisation inconnue : seule la ligne TOTAL à zéro', () => {
+    const report = buildNetworkReportRows(computeNetworkStats(dbFixture(), 'org_absente'));
+    expect(report.rows).toEqual([['TOTAL', '', '', 0, 0, 0, 0, 0]]);
   });
 });
