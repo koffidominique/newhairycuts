@@ -1,0 +1,32 @@
+# Configuration de l’accès privé Webmaster
+
+## Variables à configurer dans Vercel
+
+Dans **Project → Settings → Environment Variables**, ajoutez les variables suivantes pour Production (et Preview uniquement si vous souhaitez y ouvrir le portail) :
+
+- `SUPER_ADMIN_PATH` : un chemin aléatoire long, personnel et non réutilisé ailleurs. Il doit commencer par `/`. Ne le publiez pas et ne l’ajoutez jamais au dépôt.
+- `SUPER_ADMIN_EMAIL` : `admin@haircuts.com`.
+- `SUPER_ADMIN_INITIAL_PASSWORD` : le mot de passe provisoire choisi par le propriétaire. Saisissez-le directement dans le champ secret de Vercel, jamais dans un fichier versionné.
+
+La valeur `SUPER_ADMIN_INITIAL_PASSWORD` sert uniquement au provisionnement initial. Lors du premier appel au statut d’authentification, le serveur crée le compte si aucun compte n’existe et enregistre uniquement un hash scrypt. Le conflit d’insertion ne remplace jamais un mot de passe déjà enregistré. Après le premier déploiement réussi et la vérification du compte, retirez cette variable de Vercel.
+
+Une ancienne variable `SUPER_ADMIN_PASSCODE` reste acceptée temporairement comme solution de compatibilité pour amorcer le hash, mais elle ne constitue plus un mode de connexion distinct.
+
+## Sécurité appliquée
+
+- Aucun chemin Webmaster par défaut : sans `SUPER_ADMIN_PATH`, le portail reste fermé.
+- Aucun lien vers l’espace Webmaster dans les parcours publics ou salons.
+- Le chemin privé ne remplace pas l’authentification : chaque connexion utilise le compte administrateur provisionné côté serveur.
+- L’initialisation publique du compte est désactivée.
+- Les mots de passe sont hachés avec scrypt côté serveur ; ils ne sont jamais stockés en clair.
+- La connexion, la vérification du chemin et le changement de mot de passe sont limités en fréquence.
+- Le changement du mot de passe exige le mot de passe actuel, un nouveau mot de passe d’au moins 12 caractères et révoque les autres sessions administrateur.
+- Le chemin est marqué noindex côté application. Ne le partagez pas et évitez de l’enregistrer dans des documents publics.
+
+## Après déploiement
+
+1. Renseignez les variables dans Vercel sans les committer.
+2. Relancez un déploiement afin que les fonctions serveur prennent en compte les nouvelles variables.
+3. Ouvrez uniquement votre chemin privé, connectez-vous avec le compte Webmaster.
+4. Dans **Paramètres globaux → Sécurité du compte Webmaster**, remplacez le mot de passe provisoire.
+5. Vérifiez que vous pouvez vous reconnecter avec le nouveau mot de passe, puis retirez `SUPER_ADMIN_INITIAL_PASSWORD` de Vercel et redéployez.
