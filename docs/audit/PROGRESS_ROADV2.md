@@ -555,3 +555,19 @@ Vérifications : boot avec URL invalide → arrêt immédiat code 1 + message cl
 `npm run typecheck` ✅ · `npm run build` ✅ · `npm test` **102/102** ✅.
 La variable elle-même se définit côté hébergeur (Vercel) ou en `.env` local —
 aucun secret ne transite par le dépôt ni par le chat.
+
+## Rotation automatique du chemin privé Webmaster (implémentée)
+
+- Premier démarrage sans `SUPER_ADMIN_PATH` : un chemin aléatoire `/wm-…`
+  (32 octets CSPRNG) est généré, son **hash SHA-256** est stocké en base
+  (`private_admin_route`), et le clair est affiché **une seule fois** dans
+  les logs serveur.
+- **Chaque connexion Webmaster réussie régénère automatiquement** le
+  chemin : l'ancien cesse de fonctionner immédiatement, le nouveau est
+  renvoyé dans la réponse de connexion et affiché une seule fois dans le
+  portail (bouton « J'ai noté ce chemin »). Aucune action manuelle.
+- `POST /api/auth/verify-route` compare le hash stocké (temps constant) ;
+  si `SUPER_ADMIN_PATH` est défini, il prime et la rotation est désactivée.
+- Audit : `ADMIN_ROUTE_ROTATED` journalisé sans jamais écrire le chemin.
+- Vérifié : typecheck, tests 106/106 (dont 2 nouveaux sur la génération,
+  la rotation et la priorité env), build, smoke bout-en-bout 7/7.

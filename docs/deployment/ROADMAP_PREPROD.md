@@ -66,9 +66,13 @@ reste à synchroniser et merger._
 ## Phase 4 — Accès Webmaster : secrets & première connexion (~30 min)
 
 - [ ] Variables serveur (secrets de l'hébergeur uniquement) :
-  `SUPER_ADMIN_PATH` (nouveau chemin régénéré, Phase 0),
   `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_INITIAL_PASSWORD` (provisoire, fort).
-  Les trois sont requis : aucun défaut codé.
+  Aucun défaut codé. `SUPER_ADMIN_PATH` est **optionnel** : sans lui, un
+  chemin privé aléatoire est généré automatiquement au premier démarrage
+  (visible une seule fois dans les logs serveur) puis **régénéré à chaque
+  connexion Webmaster** — l'ancien chemin cesse de fonctionner aussitôt et
+  le nouveau est affiché une fois dans l'espace connecté. Le définir fige
+  un chemin fixe et désactive la rotation.
 - [ ] Retirer `SUPER_ADMIN_PASSCODE` si l'ancienne variable traîne encore
       (le code l'accepte en repli legacy).
 - [ ] Première connexion au chemin privé → **changer immédiatement le mot de

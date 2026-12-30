@@ -22,6 +22,9 @@ import {
   revokeBearerSession,
   verifyBearerSession,
   verifyPrivateAdminRoute,
+  verifyPrivateAdminRouteWithDb,
+  ensurePrivateAdminRoute,
+  getAdminRouteSource,
 } from './server/auth.ts';
 import { getRuntimeDatabase, initRuntimeDatabase, isExternalDatabaseConfigured } from './server/runtime.ts';
 import {
@@ -666,6 +669,20 @@ function isSameOriginOrCustomHeader(req: express.Request): boolean {
 async function startServer() {
   try {
     await initRuntimeDatabase();
+    const runtimeDb = getRuntimeDatabase();
+    if (runtimeDb) {
+      try {
+        const routeInit = await ensurePrivateAdminRoute(runtimeDb);
+        if (routeInit.source === 'generated' && routeInit.path) {
+          console.log(`[admin-route] chemin d'accès privé généré automatiquement : ${routeInit.path}`);
+          console.log('[admin-route] notez ce chemin dans votre gestionnaire de mots de passe — il ne sera plus affiché. Un nouveau chemin sera généré automatiquement à chaque connexion Webmaster.');
+        } else {
+          console.log(`[admin-route] chemin d'accès privé actif (source : ${routeInit.source === 'env' ? 'variable SUPER_ADMIN_PATH' : 'base de données'}).`);
+        }
+      } catch (routeErr) {
+        console.error('[admin-route] initialisation du chemin privé impossible:', routeErr instanceof Error ? routeErr.message : routeErr);
+      }
+    }
   } catch (err) {
     console.error('[db] initialisation impossible:', err instanceof Error ? err.message : err);
     if (isExternalDatabaseConfigured()) {
@@ -701,7 +718,7 @@ async function startServer() {
     next();
   });
 
-  app.post('/api/auth/verify-route', (req, res) => {
+  app.post('/api/auth/verify-route', async (req, res) => {
     if (!isSameOriginOrCustomHeader(req)) {
       res.status(403).json({ allowed: false });
       return;
@@ -716,7 +733,7 @@ async function startServer() {
       res.status(200).json({ allowed: false });
       return;
     }
-    const allowed = verifyPrivateAdminRoute(parsed.data.path);
+    const allowed = await verifyPrivateAdminRouteWithDb(getRuntimeDatabase(), parsed.data.path);
     if (allowed) {
       resetAuthRateLimit(clientKey);
     }
@@ -732,6 +749,7 @@ async function startServer() {
         authenticated: Boolean(session),
         email: session?.email,
         role: session?.role,
+        ...(session ? { adminRouteSource: await getAdminRouteSource(getRuntimeDatabase()) } : {}),
       });
     } catch {
       res.status(200).json({
@@ -766,7 +784,7 @@ async function startServer() {
         return;
       }
       resetAuthRateLimit(clientKey);
-      res.status(200).json({ ok: true, token: result.token, email: result.email, role: 'super_admin' });
+      res.status(200).json({ ok: true, token: result.token, email: result.email, role: 'super_admin', ...(result.nextAdminPath ? { nextAdminPath: result.nextAdminPath } : {}) });
     } catch {
       res.status(503).json({ ok: false, reason: 'NEON_UNAVAILABLE' });
     }

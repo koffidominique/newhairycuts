@@ -4,6 +4,7 @@ export interface AdminAuthStatus {
   authenticated: boolean;
   email?: string;
   role?: string;
+  adminRouteSource?: string;
 }
 
 export async function verifyPrivateAdminRoute(path: string): Promise<boolean> {
@@ -46,7 +47,7 @@ export async function fetchAdminAuthStatus(token: string | null): Promise<AdminA
 export async function loginAdminAccount(
   email: string,
   password: string
-): Promise<{ ok: true; token: string; email: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; token: string; email: string; nextAdminPath?: string } | { ok: false; error: string }> {
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
@@ -61,6 +62,7 @@ export async function loginAdminAccount(
       token?: string;
       email?: string;
       reason?: string;
+      nextAdminPath?: string;
     };
     if (!res.ok || !data.ok || !data.token || !data.email) {
       const map: Record<string, string> = {
@@ -71,7 +73,7 @@ export async function loginAdminAccount(
       };
       return { ok: false, error: map[data.reason ?? ''] ?? 'Connexion impossible.' };
     }
-    return { ok: true, token: data.token, email: data.email };
+    return { ok: true, token: data.token, email: data.email, ...(data.nextAdminPath ? { nextAdminPath: data.nextAdminPath } : {}) };
   } catch {
     return { ok: false, error: 'Erreur réseau lors de la connexion.' };
   }

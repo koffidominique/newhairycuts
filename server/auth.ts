@@ -71,6 +71,15 @@ export async function ensureAuthTables(db: DbClient): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.private_admin_route (
+      id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      path_hash TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_by TEXT NOT NULL DEFAULT ''
+    )
+  `);
 
   // Provisionnement serveur à usage unique : le secret initial est appliqué une
   // seule fois, y compris sur un ancien compte créé avant cette migration. Le
@@ -126,7 +135,7 @@ export async function getAdminAuthStatus(): Promise<{
 export async function loginAdmin(
   email: string,
   password: string
-): Promise<{ ok: true; token: string; email: string } | { ok: false; code: 'INVALID_CREDENTIALS' | 'NOT_CONFIGURED' | 'NEON_UNAVAILABLE' }> {
+): Promise<{ ok: true; token: string; email: string; nextAdminPath?: string } | { ok: false; code: 'INVALID_CREDENTIALS' | 'NOT_CONFIGURED' | 'NEON_UNAVAILABLE' }> {
   const cleanEmail = email.trim().toLowerCase();
   const db: Database | null = getRuntimeDatabase();
   if (!db) {
@@ -170,7 +179,18 @@ export async function loginAdmin(
     [`aud_ok_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`, storedEmail, 'Connexion Superadmin réussie.']
   );
 
-  return { ok: true, token: rawToken, email: storedEmail };
+  // Rotation automatique du chemin privé à chaque connexion : un nouveau
+  // chemin aléatoire remplace l'ancien (qui cesse de fonctionner aussitôt),
+  // sauf si SUPER_ADMIN_PATH fige le chemin côté serveur.
+  let nextAdminPath: string | undefined;
+  if (!getPrivateAdminPath()) {
+    try {
+      nextAdminPath = await rotatePrivateAdminPath(db, storedEmail);
+    } catch (err) {
+      console.error('[admin-route] rotation automatique après connexion impossible:', err instanceof Error ? err.message : err);
+    }
+  }
+  return { ok: true, token: rawToken, email: storedEmail, ...(nextAdminPath ? { nextAdminPath } : {}) };
 }
 
 export async function changeAdminPassword(
@@ -275,5 +295,109 @@ export function verifyPrivateAdminRoute(candidatePath: string): boolean {
   const expected = getPrivateAdminPath();
   if (normalizedCandidate === '/' || !expected || expected === '/') return false;
   return timingSafeStringEqual(normalizedCandidate, expected);
+}
+
+/** Hachage SHA-256 d'un chemin normalisé : seul le haché est stocké en base. */
+function hashAdminRoutePath(normalizedPath: string): string {
+  return crypto.createHash('sha256').update(normalizedPath).digest('hex');
+}
+
+/** Nouveau chemin privé aléatoire (32 octets CSPRNG encodés base64url). */
+export function generatePrivateAdminPath(): string {
+  return `/wm-${generateRawToken()}`;
+}
+
+async function readStoredAdminRouteHash(db: DbClient): Promise<string | null> {
+  const res = await db.query<{ path_hash: string | null }>(
+    `SELECT path_hash FROM ${NEON_SCHEMA}.private_admin_route WHERE id = 1`
+  );
+  return res.rows[0]?.path_hash ?? null;
+}
+
+/**
+ * Génère un nouveau chemin privé, écrase le précédent en base (l'ancien
+ * cesse de fonctionner immédiatement) et journalise l'opération — sans
+ * jamais écrire le chemin dans les journaux d'audit. La valeur en clair
+ * n'est retournée qu'une fois, à l'appelant authentifié (ou au log de
+ * démarrage lors de la génération initiale).
+ */
+export async function rotatePrivateAdminPath(
+  db: DbClient,
+  actorEmail: string,
+  actorRole = 'super_admin'
+): Promise<string> {
+  await ensureAuthTables(db);
+  const newPath = generatePrivateAdminPath();
+  const newHash = hashAdminRoutePath(normalizeRoutePath(newPath));
+  await db.query(
+    `INSERT INTO ${NEON_SCHEMA}.private_admin_route (id, path_hash, created_at, updated_at, updated_by)
+     VALUES (1, $1, NOW(), NOW(), $2)
+     ON CONFLICT (id) DO UPDATE SET
+       path_hash = EXCLUDED.path_hash,
+       updated_at = NOW(),
+       updated_by = EXCLUDED.updated_by`,
+    [newHash, actorEmail]
+  );
+  await db.query(
+    `INSERT INTO ${NEON_SCHEMA}.audit_logs
+       (id, actor_name, actor_role, action, entity_type, entity_id, details)
+     VALUES ($1, $2, $3, 'ADMIN_ROUTE_ROTATED', 'auth', 'admin_route_1', $4)`,
+    [
+      `aud_rr_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      actorEmail,
+      actorRole,
+      'Chemin d’accès privé Webmaster régénéré automatiquement.',
+    ]
+  );
+  return newPath;
+}
+
+/**
+ * Premier démarrage : si aucun chemin n'est configuré (ni variable serveur,
+ * ni base), un chemin aléatoire est généré et stocké — son clair n'est
+ * retourné que pour le journal de démarrage, une seule fois.
+ */
+export async function ensurePrivateAdminRoute(
+  db: DbClient
+): Promise<{ source: 'env' | 'db' | 'generated'; path: string | null }> {
+  await ensureAuthTables(db);
+  if (getPrivateAdminPath()) return { source: 'env', path: null };
+  const existing = await readStoredAdminRouteHash(db);
+  if (existing) return { source: 'db', path: null };
+  const generated = await rotatePrivateAdminPath(db, 'system-boot', 'system');
+  return { source: 'generated', path: generated };
+}
+
+/**
+ * Vérifie un chemin candidat : la variable serveur prime si elle est définie,
+ * sinon comparaison du haché stocké en base (temps constant). Sans aucun
+ * chemin configuré, tout est refusé.
+ */
+export async function verifyPrivateAdminRouteWithDb(
+  db: DbClient | null,
+  candidatePath: string
+): Promise<boolean> {
+  if (!candidatePath || typeof candidatePath !== 'string') return false;
+  const normalizedCandidate = normalizeRoutePath(candidatePath);
+  if (normalizedCandidate === '/') return false;
+  const envPath = getPrivateAdminPath();
+  if (envPath) {
+    if (envPath === '/') return false;
+    return timingSafeStringEqual(normalizedCandidate, envPath);
+  }
+  if (!db) return false;
+  await ensureAuthTables(db);
+  const storedHash = await readStoredAdminRouteHash(db);
+  if (!storedHash) return false;
+  return timingSafeStringEqual(hashAdminRoutePath(normalizedCandidate), storedHash);
+}
+
+export async function getAdminRouteSource(
+  db: DbClient | null
+): Promise<'env' | 'db' | 'none'> {
+  if (getPrivateAdminPath()) return 'env';
+  if (!db) return 'none';
+  await ensureAuthTables(db);
+  return (await readStoredAdminRouteHash(db)) ? 'db' : 'none';
 }
 
