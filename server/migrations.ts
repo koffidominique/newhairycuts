@@ -16,7 +16,18 @@ export interface MigrationRecord {
   appliedAt: string;
 }
 
-const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../docs/deployment/migrations');
+// Plusieurs dispositions possibles selon le mode d'exécution : sources tsx
+// (server/..), bundle compilé (dist-server/..), fonction serverless bundlée
+// ailleurs (/var/task/...). Le premier répertoire existant gagne ; à défaut,
+// le chemin historique (comportement inchangé en dev et en bundle Node).
+const MIGRATIONS_DIR_CANDIDATES = [
+  path.resolve(import.meta.dirname, '../docs/deployment/migrations'),
+  path.resolve(import.meta.dirname, '../../docs/deployment/migrations'),
+  path.resolve(process.cwd(), 'docs/deployment/migrations'),
+  '/var/task/docs/deployment/migrations',
+];
+const MIGRATIONS_DIR =
+  MIGRATIONS_DIR_CANDIDATES.find((candidate) => fs.existsSync(candidate)) ?? MIGRATIONS_DIR_CANDIDATES[0];
 
 function parseMigrationFile(fileName: string): { version: number; name: string } | null {
   const match = /^(\d{3,})_(.+)\.sql$/.exec(fileName);
