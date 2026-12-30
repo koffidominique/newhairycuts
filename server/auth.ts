@@ -37,8 +37,13 @@ export function resetAuthRateLimit(key: string): void {
   attemptBuckets.delete(key);
 }
 
-function getEnvPasscode(): string {
-  return (process.env.SUPER_ADMIN_PASSCODE || '').trim();
+function getBootstrapAdminEmail(): string {
+  return (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+}
+
+function getBootstrapAdminPassword(): string {
+  // SUPER_ADMIN_PASSCODE reste accepté temporairement pour les anciens déploiements.
+  return process.env.SUPER_ADMIN_INITIAL_PASSWORD || process.env.SUPER_ADMIN_PASSCODE || '';
 }
 
 export async function ensureAuthTables(db: DbClient): Promise<void> {
@@ -61,6 +66,26 @@ export async function ensureAuthTables(db: DbClient): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+
+  // Provisionnement serveur à usage initial : le mot de passe ne transite jamais
+  // par le dépôt. ON CONFLICT ne remplace jamais le hash déjà enregistré.
+  const bootstrapEmail = getBootstrapAdminEmail();
+  const bootstrapPassword = getBootstrapAdminPassword();
+  if (bootstrapEmail) {
+    if (bootstrapPassword.length >= 8) {
+      await db.query(
+        `INSERT INTO ${NEON_SCHEMA}.admin_credentials (id, email, password_hash)
+         VALUES (1, $1, $2)
+         ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email`,
+        [bootstrapEmail, hashPassword(bootstrapPassword)]
+      );
+    } else {
+      await db.query(
+        `UPDATE ${NEON_SCHEMA}.admin_credentials SET email = $1 WHERE id = 1`,
+        [bootstrapEmail]
+      );
+    }
+  }
   authTablesReady = true;
 }
 
@@ -69,10 +94,9 @@ export async function getAdminAuthStatus(): Promise<{
   configured: boolean;
   envOverride: boolean;
 }> {
-  const envOverride = getEnvPasscode().length > 0;
   const db = getRuntimeDatabase();
   if (!db) {
-    return { neonAvailable: false, configured: envOverride, envOverride };
+    return { neonAvailable: false, configured: false, envOverride: false };
   }
   await ensureAuthTables(db);
   const res = await db.query<{ exists: boolean }>(
@@ -80,57 +104,9 @@ export async function getAdminAuthStatus(): Promise<{
   );
   return {
     neonAvailable: true,
-    configured: envOverride || Boolean(res.rows[0]?.exists),
-    envOverride,
+    configured: Boolean(res.rows[0]?.exists),
+    envOverride: false,
   };
-}
-
-export async function claimInitialAdmin(
-  email: string,
-  password: string
-): Promise<{ ok: true; token: string; email: string } | { ok: false; code: 'ALREADY_CLAIMED' | 'ENV_OVERRIDE' | 'NEON_UNAVAILABLE' }> {
-  if (getEnvPasscode().length > 0) {
-    return { ok: false, code: 'ENV_OVERRIDE' };
-  }
-  const db: Database | null = getRuntimeDatabase();
-  if (!db) {
-    return { ok: false, code: 'NEON_UNAVAILABLE' };
-  }
-  await ensureAuthTables(db);
-  const cleanEmail = email.trim().toLowerCase();
-  const passwordHash = hashPassword(password);
-
-  let claimedToken: string | null = null;
-  await db.withTransaction(async (client) => {
-    const inserted = await client.query<{ id: number }>(
-      `INSERT INTO ${NEON_SCHEMA}.admin_credentials (id, email, password_hash)
-       VALUES (1, $1, $2)
-       ON CONFLICT (id) DO NOTHING
-       RETURNING id`,
-      [cleanEmail, passwordHash]
-    );
-    if (inserted.rows.length === 0) {
-      return;
-    }
-    const rawToken = generateRawToken();
-    claimedToken = rawToken;
-    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-    await client.query(
-      `INSERT INTO ${NEON_SCHEMA}.auth_sessions (token_hash, email, role, expires_at)
-       VALUES ($1, $2, 'super_admin', $3)`,
-      [hashToken(rawToken), cleanEmail, expiresAt.toISOString()]
-    );
-    await client.query(
-      `INSERT INTO ${NEON_SCHEMA}.audit_logs
-        (id, actor_name, actor_role, action, entity_type, entity_id, details)
-       VALUES ($1, $2, 'super_admin', 'ADMIN_CLAIMED', 'auth', 'admin_1', $3)`,
-      [`aud_claim_${Date.now()}`, cleanEmail, 'Initialisation du mot de passe Superadmin (scrypt).']
-    );
-  });
-  if (!claimedToken) {
-    return { ok: false, code: 'ALREADY_CLAIMED' };
-  }
-  return { ok: true, token: claimedToken, email: cleanEmail };
 }
 
 export async function loginAdmin(
@@ -138,32 +114,22 @@ export async function loginAdmin(
   password: string
 ): Promise<{ ok: true; token: string; email: string } | { ok: false; code: 'INVALID_CREDENTIALS' | 'NOT_CONFIGURED' | 'NEON_UNAVAILABLE' }> {
   const cleanEmail = email.trim().toLowerCase();
-  const envPasscode = getEnvPasscode();
   const db: Database | null = getRuntimeDatabase();
   if (!db) {
     return { ok: false, code: 'NEON_UNAVAILABLE' };
   }
   await ensureAuthTables(db);
 
-  let valid = false;
-  let storedEmail = cleanEmail;
-
-  if (envPasscode.length > 0) {
-    valid = timingSafeStringEqual(password, envPasscode);
-  } else {
-    const res = await db.query<{ email: string; password_hash: string }>(
-      `SELECT email, password_hash FROM ${NEON_SCHEMA}.admin_credentials WHERE id = 1`
-    );
-    if (res.rows.length === 0) {
-      return { ok: false, code: 'NOT_CONFIGURED' };
-    }
-    storedEmail = res.rows[0].email;
-    const emailMatches = cleanEmail === storedEmail.toLowerCase();
-    const passwordMatches = verifyPassword(password, res.rows[0].password_hash);
-    valid = emailMatches && passwordMatches;
+  const res = await db.query<{ email: string; password_hash: string }>(
+    `SELECT email, password_hash FROM ${NEON_SCHEMA}.admin_credentials WHERE id = 1`
+  );
+  if (res.rows.length === 0) {
+    return { ok: false, code: 'NOT_CONFIGURED' };
   }
-
-  if (!valid) {
+  const storedEmail = res.rows[0].email;
+  const emailMatches = cleanEmail === storedEmail.toLowerCase();
+  const passwordMatches = verifyPassword(password, res.rows[0].password_hash);
+  if (!emailMatches || !passwordMatches) {
     await db.query(
       `INSERT INTO ${NEON_SCHEMA}.audit_logs
         (id, actor_name, actor_role, action, entity_type, entity_id, details)
@@ -191,6 +157,62 @@ export async function loginAdmin(
   );
 
   return { ok: true, token: rawToken, email: storedEmail };
+}
+
+export async function changeAdminPassword(
+  authHeader: string | undefined,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: true } | { ok: false; code: 'INVALID_SESSION' | 'INVALID_CURRENT_PASSWORD' | 'SAME_PASSWORD' | 'NEON_UNAVAILABLE' }> {
+  const rawToken = parseBearerToken(authHeader);
+  if (!rawToken) return { ok: false, code: 'INVALID_SESSION' };
+  if (newPassword.length < 12 || newPassword.length > 200) {
+    return { ok: false, code: 'SAME_PASSWORD' };
+  }
+  if (currentPassword === newPassword) return { ok: false, code: 'SAME_PASSWORD' };
+
+  const db = getRuntimeDatabase();
+  if (!db) return { ok: false, code: 'NEON_UNAVAILABLE' };
+  await ensureAuthTables(db);
+  const tokenHash = hashToken(rawToken);
+
+  const updated = await db.withTransaction(async (client) => {
+    const session = await client.query<{ email: string }>(
+      `SELECT email FROM ${NEON_SCHEMA}.auth_sessions
+       WHERE token_hash = $1 AND role = 'super_admin' AND expires_at > NOW()
+       FOR UPDATE`,
+      [tokenHash]
+    );
+    if (session.rows.length === 0) return false;
+
+    const credentials = await client.query<{ email: string; password_hash: string }>(
+      `SELECT email, password_hash FROM ${NEON_SCHEMA}.admin_credentials
+       WHERE id = 1 FOR UPDATE`
+    );
+    if (credentials.rows.length === 0) return false;
+    if (session.rows[0].email.toLowerCase() !== credentials.rows[0].email.toLowerCase()) return false;
+    if (!verifyPassword(currentPassword, credentials.rows[0].password_hash)) return false;
+
+    await client.query(
+      `UPDATE ${NEON_SCHEMA}.admin_credentials SET password_hash = $1 WHERE id = 1`,
+      [hashPassword(newPassword)]
+    );
+    // Conserve la session utilisée pour ce changement et révoque toutes les autres.
+    await client.query(
+      `DELETE FROM ${NEON_SCHEMA}.auth_sessions
+       WHERE email = $1 AND token_hash <> $2`,
+      [credentials.rows[0].email, tokenHash]
+    );
+    await client.query(
+      `INSERT INTO ${NEON_SCHEMA}.audit_logs
+        (id, actor_name, actor_role, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'super_admin', 'ADMIN_PASSWORD_CHANGED', 'auth', 'admin_1', $3)`,
+      [`aud_pwd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, credentials.rows[0].email, 'Mot de passe administrateur modifié depuis les paramètres webmaster.']
+    );
+    return true;
+  });
+
+  return updated ? { ok: true } : { ok: false, code: 'INVALID_CURRENT_PASSWORD' };
 }
 
 export async function verifyBearerSession(
@@ -230,14 +252,14 @@ function normalizeRoutePath(raw: string): string {
 
 export function getPrivateAdminPath(): string {
   const envPath = (process.env.SUPER_ADMIN_PATH || '').trim();
-  return normalizeRoutePath(envPath || '/webmaster-hc225');
+  return envPath ? normalizeRoutePath(envPath) : '';
 }
 
 export function verifyPrivateAdminRoute(candidatePath: string): boolean {
   if (!candidatePath || typeof candidatePath !== 'string') return false;
   const normalizedCandidate = normalizeRoutePath(candidatePath);
   const expected = getPrivateAdminPath();
-  if (normalizedCandidate === '/' || expected === '/') return false;
+  if (normalizedCandidate === '/' || !expected || expected === '/') return false;
   return timingSafeStringEqual(normalizedCandidate, expected);
 }
 
