@@ -120,6 +120,15 @@ import { InternalChat } from '../shared/InternalChat';
 import { SalonQueueView } from './SalonQueueView';
 import { SalonTasksView } from './SalonTasksView';
 import { PowerUpStickyWidget } from './PowerUpStickyWidget';
+import { FeatureGate, PlanQuotaGate } from '../entitlements/Gates';
+import { ManagerAccountsPanel } from './ManagerAccountsPanel';
+import {
+  getOrganizationEntitlements,
+  isFeatureEnabled,
+  type OrganizationEntitlements,
+} from '../../domain/entitlements';
+import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
+import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
 import { SalonOnboardingWizard } from './SalonOnboardingWizard';
@@ -162,6 +171,26 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'onboarding', label: 'Configuration (3 étapes)', icon: CheckSquare },
   { id: 'settings', label: 'Paramètres & Plan', icon: Settings },
 ];
+
+/**
+ * Fonctionnalité de plan requise par section (Phase 4) : la navigation est
+ * filtrée par plan + permissions + état d'abonnement. Pour le Owner, une
+ * section verrouillée reste visible avec un cadenas (mise à niveau) ;
+ * pour le Gérant, elle est masquée.
+ */
+const SALON_SECTION_FEATURES: Partial<Record<SalonNavSection, FeatureKey>> = {
+  overview: 'dashboard.basic',
+  pos: 'pos',
+  tickets: 'tickets',
+  calendar: 'booking',
+  queue: 'queue',
+  services: 'services.management',
+  customers: 'customers.management',
+  team: 'team.basic',
+  inventory: 'inventory.basic',
+  finance: 'finance.basic',
+  boutique: 'marketplace',
+};
 
 /** Résout un token CSS de thème (--hc-*) en valeur concrète pour Recharts (SVG). */
 function themeVar(name: string): string {
@@ -433,6 +462,26 @@ export function SalonDashboard({
   const subscriptionBlocked = Boolean(effectiveSubscription?.isBlocked);
   const subscriptionGateBlocked = Boolean(userToken) && subscriptionBlocked && Boolean(serverSubscription);
 
+  // Droits effectifs de l'organisation (plan + quotas + état) — le compteur
+  // des comptes Gérants utilisateurs vient du serveur quand il est connu.
+  const entitlements: OrganizationEntitlements = useMemo(() => {
+    const base = getOrganizationEntitlements(db, organization?.id, {
+      effectiveStatus: serverSubscription?.effectiveStatus,
+    });
+    const serverManagers = serverSubscription?.entitlements?.quotas?.managers;
+    if (serverManagers && base.quotas) {
+      return {
+        ...base,
+        quotas: {
+          ...base.quotas,
+          usedManagers: serverManagers.used,
+          maxManagerAccounts: serverManagers.limit ?? base.quotas.maxManagerAccounts,
+        },
+      };
+    }
+    return base;
+  }, [db, organization?.id, serverSubscription]);
+
   // Settings personalization form synced with active establishment
   const [setName, setSetName] = useState(establishment.name);
   const [setDesc, setSetDesc] = useState(establishment.description);
@@ -489,15 +538,40 @@ export function SalonDashboard({
       role: 'owner' as EstablishmentRole,
     };
   const activeStaffMember = db.staff.find((s) => s.id === activeOperator.id);
-  // Le Gérant ne voit que les sections accordées par le propriétaire.
-  const visibleNavItems = NAV_ITEMS.filter((item) =>
-    canAccessSalonSection(activeOperator.role, item.id, activeStaffMember)
+  const isOwnerOperator = activeOperator.role === 'owner';
+  const sectionHasPlanAccess = (id: SalonNavSection): boolean => {
+    const feature = SALON_SECTION_FEATURES[id];
+    return !feature || isFeatureEnabled(entitlements, feature);
+  };
+  // Navigation dynamique : permissions effectives × fonctionnalités du plan
+  // × état d'abonnement. Abonnement bloqué (serveur) : seul Paramètres
+  // (renouvellement) et la messagerie restent accessibles.
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!canAccessSalonSection(activeOperator.role, item.id, activeStaffMember)) return false;
+    if (subscriptionGateBlocked && item.id !== 'settings' && item.id !== 'chat') return false;
+    return sectionHasPlanAccess(item.id);
+  });
+  // Sections verrouillées par le plan : visibles avec cadenas pour le Owner.
+  const lockedNavItems = NAV_ITEMS.filter(
+    (item) =>
+      item.id !== 'settings' &&
+      canAccessSalonSection(activeOperator.role, item.id, activeStaffMember) &&
+      !sectionHasPlanAccess(item.id)
   );
   useEffect(() => {
-    if (!canAccessSalonSection(activeOperator.role, section, activeStaffMember)) {
+    if (visibleNavItems.some((item) => item.id === section)) return;
+    if (subscriptionGateBlocked || !visibleNavItems.some((item) => item.id === 'overview')) {
+      if (visibleNavItems.some((item) => item.id === 'settings')) {
+        setSection('settings');
+        return;
+      }
+    }
+    if (visibleNavItems.some((item) => item.id === 'overview')) {
+      setSection('overview');
+    } else if (visibleNavItems.some((item) => item.id === 'tasks')) {
       setSection('tasks');
     }
-  }, [section, activeOperator.role, activeStaffMember]);
+  }, [section, visibleNavItems, subscriptionGateBlocked]);
 
   const estTickets = db.tickets.filter((t) => t.establishmentId === establishment.id);
   const estBookings = db.bookings.filter((b) => b.establishmentId === establishment.id);
@@ -829,6 +903,38 @@ export function SalonDashboard({
             </button>
           );
         })}
+        {isOwnerOperator &&
+          lockedNavItems.map((item) => {
+            const Icon = item.icon;
+            const feature = SALON_SECTION_FEATURES[item.id];
+            const requiredPlan = feature ? lowestPlanWithFeature(feature, db.plans) : null;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={
+                  feature
+                    ? `${FEATURE_LABELS[feature]} — inclus dans le plan ${requiredPlan?.name ?? 'supérieur'}`
+                    : undefined
+                }
+                onClick={() => {
+                  setSection('settings');
+                  setMobileMenuOpen(false);
+                  onNotify(
+                    feature
+                      ? `${FEATURE_LABELS[feature]} est inclus dans le plan ${requiredPlan?.name ?? 'supérieur'}.`
+                      : 'Fonctionnalité verrouillée par le plan.',
+                    'info'
+                  );
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-ink hover:bg-surface-2 cursor-pointer"
+              >
+                <Icon className="w-4 h-4 shrink-0 opacity-60" />
+                <span className="truncate opacity-70">{item.label}</span>
+                <Lock className="w-3.5 h-3.5 ml-auto shrink-0 text-ink" aria-label="Verrouillé par le plan" />
+              </button>
+            );
+          })}
       </nav>
 
       {/* Bottom operator & navigation switch */}
@@ -872,35 +978,6 @@ export function SalonDashboard({
       </div>
     </div>
   );
-
-  if (subscriptionGateBlocked && effectiveSubscription) {
-    const gateStatus = effectiveSubscription.status;
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-surface">
-        <ElevatedCard interactive={false} className="max-w-md w-full p-6 text-center space-y-3">
-          <h2 className="text-lg font-bold">
-            {gateStatus === 'expired'
-              ? 'Abonnement expiré'
-              : gateStatus === 'suspended'
-                ? 'Organisation suspendue'
-                : 'Accès salon bloqué'}
-          </h2>
-          <p className="text-sm text-ink">
-            {gateStatus === 'expired' &&
-              `L’essai ou l’abonnement de ${organization?.name ?? 'votre organisation'} a dépassé la période de grâce (fin le ${formatDateTimeFr(effectiveSubscription.graceEndsAt)}). Soumettez un paiement puis attendez la validation du Webmaster pour rouvrir l’accès.`}
-            {gateStatus === 'suspended' &&
-              `L’organisation ${organization?.name ?? ''} est suspendue par le Webmaster${organization?.suspensionReason ? ` (motif : ${organization.suspensionReason})` : ''}. Contactez le support pour régulariser.`}
-            {gateStatus === 'cancelled' && 'L’abonnement de votre organisation a été résilié. Contactez le support.'}
-          </p>
-          {onLogoutAccount && (
-            <MotionButton variant="secondary" size="sm" onClick={onLogoutAccount}>
-              Se déconnecter
-            </MotionButton>
-          )}
-        </ElevatedCard>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen flex bg-surface text-ink">
@@ -955,9 +1032,55 @@ export function SalonDashboard({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto">
+          {subscriptionGateBlocked && effectiveSubscription && (
+            <div className="mb-5 rounded-xl border-[1.5px] border-danger bg-surface px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm">
+                <strong>
+                  {effectiveSubscription.status === 'expired'
+                    ? 'Abonnement expiré'
+                    : effectiveSubscription.status === 'suspended'
+                      ? 'Organisation suspendue'
+                      : 'Accès salon bloqué'}
+                </strong>{' '}
+                <span className="text-ink">
+                  {effectiveSubscription.status === 'expired' &&
+                    `— période de grâce terminée le ${formatDateTimeFr(effectiveSubscription.graceEndsAt)}. Régularisez votre abonnement pour rouvrir l’accès complet.`}
+                  {effectiveSubscription.status === 'suspended' &&
+                    `— ${organization?.suspensionReason ? `motif : ${organization.suspensionReason}. ` : ''}Contactez le support pour régulariser.`}
+                  {effectiveSubscription.status === 'cancelled' && '— abonnement résilié. Contactez le support.'}
+                </span>
+              </p>
+              <MotionButton variant="accent" size="sm" onClick={() => setSection('settings')}>
+                Régulariser dans Paramètres
+              </MotionButton>
+            </div>
+          )}
           <PageTransition pageKey={`${establishment.id}_${section}`}>
             {section === 'overview' && (
               <div className="space-y-6">
+                {/* Vue adaptée au rôle : pilotage Owner vs espace Gérant */}
+                <ElevatedCard interactive={false} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold">
+                      {isOwnerOperator
+                        ? `Vue Propriétaire — ${organization?.name ?? 'Organisation'}`
+                        : `Espace Gérant — ${establishment.name}`}
+                    </p>
+                    <p className="text-xs text-ink mt-0.5">
+                      {isOwnerOperator
+                        ? `Plan ${currentPlan?.name ?? '—'} · ${entitlements.quotas ? `${entitlements.quotas.usedEstablishments}/${entitlements.quotas.maxEstablishments} établissement(s) · ${entitlements.quotas.usedStaff}/${entitlements.quotas.maxStaff} collaborateurs` : ''}`
+                        : `Vos accès sont définis par le propriétaire (${visibleNavItems.length} section(s) visible(s)).`}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <MotionButton variant="secondary" size="sm" onClick={() => setSection('team')}>
+                      Équipe
+                    </MotionButton>
+                    <MotionButton variant="secondary" size="sm" onClick={() => setSection('settings')}>
+                      Paramètres & Plan
+                    </MotionButton>
+                  </div>
+                </ElevatedCard>
                 {/* Period filter & CSV report export */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SegmentedControl
@@ -1262,14 +1385,34 @@ export function SalonDashboard({
 
             {section === 'team' && (
               <div className="space-y-5">
+                {/* Comptes utilisateurs Gérants (invitations) — distincts des opérateurs PIN */}
+                <ManagerAccountsPanel
+                  organizationId={organization?.id ?? establishment.organizationId}
+                  establishment={establishment}
+                  userToken={userToken ?? null}
+                  isOwner={isOwnerOperator}
+                  entitlements={entitlements}
+                  onNotify={onNotify}
+                />
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-ink">
-                    Quota plan {currentPlan?.name} : {estStaff.length} / {currentPlan?.maxStaff ?? 6} membres
-                  </p>
-                  <MotionButton variant="accent" onClick={() => setNewStaffOpen(true)}>
-                    <Plus className="w-4 h-4" />
-                    Ajouter un membre
-                  </MotionButton>
+                  <div>
+                    <h3 className="text-sm font-bold">Opérateurs locaux (connexion PIN)</h3>
+                    <p className="text-xs text-ink mt-0.5">
+                      Profils de caisse propres à cet établissement — quota du plan {currentPlan?.name} (organisation) :{' '}
+                      {entitlements.quotas ? `${entitlements.quotas.usedStaff} / ${entitlements.quotas.maxStaff}` : `${estStaff.length} / ${currentPlan?.maxStaff ?? 6}`} collaborateurs actifs
+                    </p>
+                  </div>
+                  <PlanQuotaGate entitlements={entitlements} quota="maxStaff">
+                    {({ available, reason }) => (
+                      <div className="text-right">
+                        <MotionButton variant="accent" disabled={!available} onClick={() => setNewStaffOpen(true)}>
+                          <Plus className="w-4 h-4" />
+                          Ajouter un opérateur PIN
+                        </MotionButton>
+                        {!available && reason && <p className="text-[11px] text-danger mt-1">{reason}</p>}
+                      </div>
+                    )}
+                  </PlanQuotaGate>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {estStaff.map((m) => (
@@ -1360,6 +1503,13 @@ export function SalonDashboard({
                   </div>
                 </ElevatedCard>
 
+                <FeatureGate
+                  feature="inventory.advanced"
+                  entitlements={entitlements}
+                  role={activeOperator.role}
+                  plans={db.plans}
+                  onUpgrade={() => setSection('settings')}
+                >
                 <ElevatedCard interactive={false} className="p-5">
                   <h3 className="text-sm font-bold mb-3">Journal des mouvements de stock</h3>
                   <div className="space-y-2">
@@ -1377,6 +1527,7 @@ export function SalonDashboard({
                     ))}
                   </div>
                 </ElevatedCard>
+                </FeatureGate>
               </div>
             )}
 
@@ -1385,6 +1536,7 @@ export function SalonDashboard({
                 db={db}
                 establishment={establishment}
                 operatorName={activeOperator.fullName}
+                operatorRole={activeOperator.role}
                 onUpdateDb={onUpdateDb}
                 onNotify={onNotify}
                 authToken={userToken ?? null}
@@ -1393,6 +1545,13 @@ export function SalonDashboard({
             )}
 
             {section === 'boutique' && (
+              <FeatureGate
+                feature="marketplace"
+                entitlements={entitlements}
+                role={activeOperator.role}
+                plans={db.plans}
+                onUpgrade={() => setSection('settings')}
+              >
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1616,6 +1775,7 @@ export function SalonDashboard({
                   })}
                 </div>
               </div>
+              </FeatureGate>
             )}
 
             {section === 'onboarding' && (
@@ -1935,6 +2095,56 @@ export function SalonDashboard({
                         {effectiveSubscription.status === 'cancelled' && 'Abonnement résilié : accès salon bloqué.'}
                       </p>
                     )}
+                    {organization?.subscriptionPendingPlanId && (
+                      <p className="text-xs rounded-lg bg-surface-2 px-3 py-2">
+                        Changement de plan programmé :{' '}
+                        <strong>{db.plans.find((p) => p.id === organization.subscriptionPendingPlanId)?.name ?? organization.subscriptionPendingPlanId}</strong>{' '}
+                        à partir du {organization.subscriptionPendingEffectiveAt ? formatDateTimeFr(organization.subscriptionPendingEffectiveAt) : '—'}.
+                        Vos données restent intactes ; seuls les quotas et fonctionnalités du nouveau plan s’appliqueront.
+                      </p>
+                    )}
+                    {entitlements.quotas && (
+                      <div className="pt-2 space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-ink">Consommation des quotas (organisation)</p>
+                        {([
+                          ['Établissements', entitlements.quotas.usedEstablishments, entitlements.quotas.maxEstablishments],
+                          ['Équipe (hors propriétaire)', entitlements.quotas.usedStaff, entitlements.quotas.maxStaff],
+                          ['Comptes Gérants', entitlements.quotas.usedManagers, entitlements.quotas.maxManagerAccounts],
+                        ] as [string, number, number][]).map(([label, used, limit]) => (
+                          <div key={label}>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-ink">{label}</span>
+                              <span className="font-mono tabular-nums">{used} / {limit}</span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-surface-2 mt-1 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-primary"
+                                style={{ width: `${Math.min(100, limit > 0 ? Math.round((used / limit) * 100) : 0)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                        {entitlements.features.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {entitlements.features.slice(0, 10).map((feature) => (
+                              <span key={feature} className="text-[11px] px-2 py-1 rounded-full bg-surface-2">
+                                {FEATURE_LABELS[feature]}
+                              </span>
+                            ))}
+                            {entitlements.features.length > 10 && (
+                              <span className="text-[11px] px-2 py-1 rounded-full bg-surface-2">
+                                +{entitlements.features.length - 10} autres
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {entitlements.isBlocked && (
+                          <p className="text-[11px] text-danger">
+                            Abonnement bloqué : les fonctionnalités sont suspendues jusqu’à régularisation.
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {(serverInvoices.length > 0 || db.paymentRequests.some((r) => r.organizationId === organization?.id && r.status === 'approved')) && (
                       <div className="pt-2 space-y-1.5">
                         <p className="text-[11px] font-bold uppercase tracking-wide text-ink">Factures récentes</p>
@@ -1984,15 +2194,23 @@ export function SalonDashboard({
                                   Quota utilisé : {orgEsts.length} / {maxEsts}
                                 </p>
                               </div>
-                              <MotionButton
-                                type="button"
-                                variant="secondary"
-                                onClick={() => setNewEstOpen(true)}
-                                className="text-xs px-3 py-2"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                Ajouter un établissement
-                              </MotionButton>
+                              <PlanQuotaGate entitlements={entitlements} quota="maxEstablishments">
+                                {({ available, reason }) => (
+                                  <div className="text-right">
+                                    <MotionButton
+                                      type="button"
+                                      variant="secondary"
+                                      disabled={!available}
+                                      onClick={() => setNewEstOpen(true)}
+                                      className="text-xs px-3 py-2"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      Ajouter un établissement
+                                    </MotionButton>
+                                    {!available && reason && <p className="text-[11px] text-danger mt-1">{reason}</p>}
+                                  </div>
+                                )}
+                              </PlanQuotaGate>
                             </div>
                             <div className="space-y-2">
                               {orgEsts.map((e) => (

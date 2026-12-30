@@ -7,6 +7,7 @@ import { logoutAdminAccount, verifyPrivateAdminRoute } from './services/authClie
 import { PublicPortal, type CartEntry } from './components/public/PublicPortal';
 import { CustomerPortal } from './components/customer/CustomerPortal';
 import { SalonDashboard } from './components/salon/SalonDashboard';
+import { ManagerInvitationAccept } from './components/salon/ManagerInvitationAccept';
 import { SuperadminPortal } from './components/superadmin/SuperadminPortal';
 import { SuperadminAuthGate } from './components/auth/SuperadminAuthGate';
 import { ElevatedCard, MotionButton, ToastHost, type ToastMessage } from './components/ui/MotionPrimitives';
@@ -38,6 +39,19 @@ export default function App() {
   const [preferredSalonSection, setPreferredSalonSection] = useState<SalonNavSection | undefined>(undefined);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [userToken, setUserToken] = useState<string | null>(() => getStoredUserToken());
+  const [invitationToken, setInvitationToken] = useState<string | null>(() => {
+    const match = window.location.hash.match(/#\/manager-invitation\?t=([^&]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  });
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const match = window.location.hash.match(/#\/manager-invitation\?t=([^&]+)/);
+      setInvitationToken(match ? decodeURIComponent(match[1]) : null);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const [userSession, setUserSession] = useState<{ user: AuthUser; memberships: AuthMembership[] } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const localFallbackDbRef = useRef<HairyCutDatabase | null>(null);
@@ -346,6 +360,27 @@ export default function App() {
 
   function dismissToast(id: string) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  if (invitationToken) {
+    const clearInvitationHash = () => {
+      window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+      setInvitationToken(null);
+    };
+    return (
+      <ManagerInvitationAccept
+        invitationToken={invitationToken}
+        currentUserToken={userToken}
+        onAuthenticated={(token, user, memberships) => {
+          clearInvitationHash();
+          void applyAuthenticatedUser(token, user, memberships, {
+            navigate: true,
+            checkApplications: false,
+          });
+        }}
+        onClose={clearInvitationHash}
+      />
+    );
   }
 
   return (
