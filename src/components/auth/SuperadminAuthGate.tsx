@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Lock, ShieldCheck } from 'lucide-react';
 import {
-  claimAdminAccount,
   fetchAdminAuthStatus,
   loginAdminAccount,
   type AdminAuthStatus,
@@ -21,9 +20,8 @@ export function SuperadminAuthGate({
   onBack,
 }: SuperadminAuthGateProps) {
   const [status, setStatus] = useState<AdminAuthStatus | null>(null);
-  const [email, setEmail] = useState('admin@hairycut.ci');
+  const [email, setEmail] = useState('admin@haircuts.com');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -45,8 +43,8 @@ export function SuperadminAuthGate({
     e.preventDefault();
     setError(null);
 
-    if (!status?.configured && password !== confirmPassword) {
-      setError('Les mots de passe ne correspondent pas.');
+    if (!status?.configured) {
+      setError('Le compte Webmaster doit être initialisé par la configuration sécurisée du serveur.');
       return;
     }
     if (password.length < 8) {
@@ -56,15 +54,12 @@ export function SuperadminAuthGate({
 
     setSubmitting(true);
     try {
-      const result = status?.configured
-        ? await loginAdminAccount(email, password)
-        : await claimAdminAccount(email, password);
+      const result = await loginAdminAccount(email, password);
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setPassword('');
-      setConfirmPassword('');
       onAuthenticated(result.token, result.email);
     } finally {
       setSubmitting(false);
@@ -104,14 +99,18 @@ export function SuperadminAuthGate({
                   ? 'Contrôle de la session serveur sur Neon PostgreSQL.'
                   : status.configured
                   ? 'Authentification requise pour accéder à la console webmaster et aux statistiques Neon.'
-                  : 'Première exécution : définissez l’email et le mot de passe administrateur (chiffrés côté serveur). Cet accès sera ensuite verrouillé.'}
+                  : 'L’accès est réservé au compte Webmaster provisionné sur le serveur.'}
               </p>
             </div>
           </div>
 
-          {status !== null && !status.neonAvailable && !status.configured ? (
+          {status !== null && !status.neonAvailable ? (
             <div className="p-3.5 rounded-xl bg-surface border border-line text-xs text-ink">
-              La base Neon PostgreSQL n’est pas disponible actuellement. Vérifiez le secret <code>NEON_DATABASE_URL</code> avant d’initialiser le compte Superadmin.
+              La base de données PostgreSQL n’est pas disponible. Vérifiez la variable serveur <code>NEON_DATABASE_URL</code>.
+            </div>
+          ) : status !== null && !status.configured ? (
+            <div className="p-3.5 rounded-xl bg-surface border border-line text-xs text-ink leading-relaxed">
+              Aucun compte Webmaster n’est encore initialisé. Configurez côté hébergeur les variables secrètes <code>SUPER_ADMIN_EMAIL</code> et <code>SUPER_ADMIN_INITIAL_PASSWORD</code>, puis rechargez cette page. L’initialisation publique est désactivée.
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -139,22 +138,6 @@ export function SuperadminAuthGate({
                   autoComplete={status?.configured ? 'current-password' : 'new-password'}
                 />
               </div>
-              {status !== null && !status.configured && (
-                <div>
-                  <label className={LABEL_CLASS}>Confirmer le mot de passe</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Ressaisir le mot de passe"
-                    className={INPUT_CLASS}
-                    autoComplete="new-password"
-                  />
-                </div>
-              )}
-
               {error && (
                 <p className="text-xs font-medium text-ink">{error}</p>
               )}
@@ -169,7 +152,7 @@ export function SuperadminAuthGate({
                   ? 'Validation...'
                   : status?.configured
                   ? 'Se connecter'
-                  : 'Créer et verrouiller l’accès'}
+                  : 'Se connecter'}
               </MotionButton>
             </form>
           )}
