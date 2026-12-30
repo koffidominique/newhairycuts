@@ -92,7 +92,7 @@ export function SuperadminAuthGate({
                   ? 'Vérification sécurisée...'
                   : status.configured
                   ? 'Connexion Superadmin'
-                  : 'Initialiser l’accès Superadmin'}
+                   : 'Accès Webmaster non initialisé'}
               </h1>
               <p className="text-xs text-ink leading-relaxed">
                 {status === null
@@ -148,11 +148,7 @@ export function SuperadminAuthGate({
                 disabled={submitting || status === null}
                 className="w-full"
               >
-                {submitting
-                  ? 'Validation...'
-                  : status?.configured
-                  ? 'Se connecter'
-                  : 'Se connecter'}
+                {submitting ? 'Validation...' : 'Se connecter'}
               </MotionButton>
             </form>
           )}
