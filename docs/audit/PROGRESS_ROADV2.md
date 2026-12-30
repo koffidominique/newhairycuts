@@ -629,3 +629,17 @@ aucun secret ne transite par le dépôt ni par le chat.
   installe à nouveau les 546 paquets.
 - Recommandation : ne pas définir `NODE_ENV` sur Vercel (géré par la
   plateforme) ; c'est sans risque désormais grâce au `.npmrc`.
+
+## Vérification déploiement Vercel (2026-12-30)
+
+- Production `https://newhairycuts.vercel.app` sur le commit `872bd7f`
+  (déploiement `dpl_FnRnj...`, alias production réassigné).
+- `/api/health` → `{"ok":true,"neonConfigured":true,"connected":true,
+  "schema":"hairycut_app","tableCount":75,"hasState":true}` : la base Neon
+  est branchée, les migrations 001–009 + tables d'auth appliquées.
+- `/api/auth/status` → `{"neonAvailable":true,"configured":true,
+  "envOverride":false,"authenticated":false}` : compte Webmaster
+  provisionné, mode rotation automatique actif (`SUPER_ADMIN_PATH` non
+  défini). Reste côté utilisateur : première connexion au chemin généré
+  (logs de la fonction), changement du mot de passe, retrait de
+  `SUPER_ADMIN_INITIAL_PASSWORD`, et retrait optionnel de `NODE_ENV`.

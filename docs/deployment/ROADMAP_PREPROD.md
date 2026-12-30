@@ -60,7 +60,7 @@ reste à synchroniser et merger._
       En-têtes de sécurité servis par Express : faits (`nosniff`, `DENY`,
       `Referrer-Policy`, `x-powered-by` retiré), alignés sur `vercel.json` ✓.
 
-## Phase 3 — Base Neon (~30 min) — en cours : projet Vercel `newhairycuts` créé et déployé (fonction `/api/*` répondante) ; reste la chaîne Neon à créer puis `NEON_DATABASE_URL` à coller dans Vercel (scope Production), puis redéploiement + vérification `/api/health` (`neonConfigured:true`)
+## Phase 3 — Base Neon ✅ (faite le 2026-12-30 : `NEON_DATABASE_URL` en Production sur Vercel, `/api/health` → `neonConfigured:true, connected:true, tableCount:75` ; variables Webmaster également renseignées, `configured:true`, rotation auto active)
 
 - [ ] Projet Neon (région proche des utilisateurs, ex. EU) ; noter la
       **chaîne de connexion poolée** (serverless) ou directe (serveur
