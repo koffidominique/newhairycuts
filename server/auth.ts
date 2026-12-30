@@ -54,9 +54,14 @@ export async function ensureAuthTables(db: DbClient): Promise<void> {
       id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       email TEXT NOT NULL,
       password_hash TEXT NOT NULL,
+      bootstrap_password_applied_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await db.query(
+    `ALTER TABLE ${NEON_SCHEMA}.admin_credentials
+     ADD COLUMN IF NOT EXISTS bootstrap_password_applied_at TIMESTAMPTZ`
+  );
   await db.query(`
     CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.auth_sessions (
       token_hash TEXT PRIMARY KEY,
@@ -67,24 +72,33 @@ export async function ensureAuthTables(db: DbClient): Promise<void> {
     )
   `);
 
-  // Provisionnement serveur à usage initial : le mot de passe ne transite jamais
-  // par le dépôt. ON CONFLICT ne remplace jamais le hash déjà enregistré.
+  // Provisionnement serveur à usage unique : le secret initial est appliqué une
+  // seule fois, y compris sur un ancien compte créé avant cette migration. Le
+  // marqueur persistant empêche tout retour au mot de passe provisoire ultérieurement.
   const bootstrapEmail = getBootstrapAdminEmail();
   const bootstrapPassword = getBootstrapAdminPassword();
-  if (bootstrapEmail) {
-    if (bootstrapPassword.length >= 8) {
-      await db.query(
-        `INSERT INTO ${NEON_SCHEMA}.admin_credentials (id, email, password_hash)
-         VALUES (1, $1, $2)
-         ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email`,
-        [bootstrapEmail, hashPassword(bootstrapPassword)]
-      );
-    } else {
-      await db.query(
-        `UPDATE ${NEON_SCHEMA}.admin_credentials SET email = $1 WHERE id = 1`,
-        [bootstrapEmail]
-      );
-    }
+  if (bootstrapEmail && bootstrapPassword.length >= 8) {
+    await db.query(
+      `INSERT INTO ${NEON_SCHEMA}.admin_credentials AS current_admin
+        (id, email, password_hash, bootstrap_password_applied_at)
+       VALUES (1, $1, $2, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         email = EXCLUDED.email,
+         password_hash = CASE
+           WHEN current_admin.bootstrap_password_applied_at IS NULL THEN EXCLUDED.password_hash
+           ELSE current_admin.password_hash
+         END,
+         bootstrap_password_applied_at = COALESCE(
+           current_admin.bootstrap_password_applied_at,
+           EXCLUDED.bootstrap_password_applied_at
+         )`,
+      [bootstrapEmail, hashPassword(bootstrapPassword)]
+    );
+  } else if (bootstrapEmail) {
+    await db.query(
+      `UPDATE ${NEON_SCHEMA}.admin_credentials SET email = $1 WHERE id = 1`,
+      [bootstrapEmail]
+    );
   }
   authTablesReady = true;
 }
