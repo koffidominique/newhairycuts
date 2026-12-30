@@ -48,6 +48,11 @@ import {
   webmasterUpdateOrderStatus,
 } from '../../services/hairycutStore';
 import { fetchNeonSummary, pushNeonState, type NeonSummary } from '../../services/neonSync';
+import {
+  ALL_FEATURE_KEYS,
+  FEATURE_LABELS,
+  resolvePlanFeatures,
+} from '../../domain/featureCatalog';
 import { BrandLogo } from '../shared/BrandLogo';
 import { SuperadminCmsPanel } from './SuperadminCmsPanel';
 import { InternalChat } from '../shared/InternalChat';
@@ -663,6 +668,12 @@ export function SuperadminPortal({
                               </span>
                             )}
                             {' · '}Statut : <strong>{org.status}</strong>
+                            {org.subscriptionPendingPlanId && (
+                              <span className="ml-2 px-2 py-0.5 rounded-full bg-surface-2 font-semibold">
+                                Downgrade → {org.subscriptionPendingPlanId}
+                                {org.subscriptionPendingEffectiveAt ? ` au ${org.subscriptionPendingEffectiveAt.slice(0, 10)}` : ''}
+                              </span>
+                            )}
                           </p>
                           <h3 className="mt-1 text-base font-bold">{org.name}</h3>
                         </div>
@@ -747,19 +758,53 @@ export function SuperadminPortal({
             )}
 
             {section === 'plans' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {db.plans.map((p) => (
+              <div className="space-y-4">
+                <p className="text-xs text-ink max-w-3xl">
+                  Catalogue commercial central : prix, quotas et fonctionnalités de chaque plan, modifiables sans
+                  déploiement. Chaque modification est <strong>versionnée</strong> et journalisée (audit) ; les
+                  factures et événements passés conservent leur instantané d’origine. Un plan utilisé par des
+                  organisations ne peut pas être archivé (masquage commercial possible) — aucune donnée salon
+                  n’est jamais supprimée lors d’un changement de plan.
+                </p>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                {db.plans.map((p) => {
+                  const orgsOnPlan = db.organizations.filter((o) => o.subscriptionPlanId === p.id).length;
+                  const currentFeatures = resolvePlanFeatures(p);
+                  const toggleFeature = (feature: (typeof ALL_FEATURE_KEYS)[number], enabled: boolean) => {
+                    const next = enabled
+                      ? [...new Set([...currentFeatures, feature])]
+                      : currentFeatures.filter((f) => f !== feature);
+                    onUpdateDb(
+                      updateSubscriptionPlan(db, p.id, {
+                        features: next,
+                        marketplaceEnabled: next.includes('marketplace'),
+                        advancedReportsEnabled: next.includes('reports.advanced'),
+                      })
+                    );
+                  };
+                  return (
                   <ElevatedCard key={p.id} interactive={false} className="p-6 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <h3 className="text-lg font-bold">{p.name}</h3>
-                      <span className="font-mono text-xs text-ink">{p.id}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-ink">{p.id}</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-2 font-mono">v{p.version ?? 1}</span>
+                        {p.recommended && <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary text-on-primary">Recommandé</span>}
+                        {p.archived && <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-2 line-through">Archivé</span>}
+                        {!p.visible && <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-2">Masqué</span>}
+                      </span>
                     </div>
                     <p className="text-xs text-ink">{p.description}</p>
-                    <div className="grid grid-cols-3 gap-3 pt-2">
+                    <p className="text-[11px] text-ink">
+                      {orgsOnPlan} organisation(s) sur ce plan
+                      {p.updatedAt ? ` · dernière modification le ${formatDateTimeFr(p.updatedAt)}` : ''}
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2">
                       <div>
-                        <label className={LABEL_CLASS}>Prix/mois</label>
+                        <label className={LABEL_CLASS}>Prix/mois (FCFA)</label>
                         <input
                           type="number"
+                          min={0}
                           value={p.monthlyPriceXof}
                           onChange={(e) =>
                             onUpdateDb(updateSubscriptionPlan(db, p.id, { monthlyPriceXof: Number(e.target.value) || 0 }))
@@ -771,6 +816,7 @@ export function SuperadminPortal({
                         <label className={LABEL_CLASS}>Max Salons</label>
                         <input
                           type="number"
+                          min={1}
                           value={p.maxEstablishments}
                           onChange={(e) =>
                             onUpdateDb(updateSubscriptionPlan(db, p.id, { maxEstablishments: Number(e.target.value) || 1 }))
@@ -782,6 +828,7 @@ export function SuperadminPortal({
                         <label className={LABEL_CLASS}>Max Staff</label>
                         <input
                           type="number"
+                          min={1}
                           value={p.maxStaff}
                           onChange={(e) =>
                             onUpdateDb(updateSubscriptionPlan(db, p.id, { maxStaff: Number(e.target.value) || 1 }))
@@ -789,9 +836,86 @@ export function SuperadminPortal({
                           className={`${INPUT_CLASS} font-mono text-xs`}
                         />
                       </div>
+                      <div>
+                        <label className={LABEL_CLASS}>Max Gérants</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={p.maxManagerAccounts}
+                          onChange={(e) =>
+                            onUpdateDb(updateSubscriptionPlan(db, p.id, { maxManagerAccounts: Number(e.target.value) || 1 }))
+                          }
+                          className={`${INPUT_CLASS} font-mono text-xs`}
+                        />
+                      </div>
+                      <div>
+                        <label className={LABEL_CLASS}>Essai (jours)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={p.trialDays}
+                          onChange={(e) =>
+                            onUpdateDb(updateSubscriptionPlan(db, p.id, { trialDays: Number(e.target.value) || 0 }))
+                          }
+                          className={`${INPUT_CLASS} font-mono text-xs`}
+                        />
+                      </div>
+                    </div>
+                    <div className="pt-3 border-t border-line">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
+                        Fonctionnalités incluses ({currentFeatures.length})
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+                        {ALL_FEATURE_KEYS.map((feature) => (
+                          <label key={feature} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
+                            <input
+                              type="checkbox"
+                              checked={currentFeatures.includes(feature)}
+                              onChange={(e) => toggleFeature(feature, e.target.checked)}
+                            />
+                            {FEATURE_LABELS[feature]}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-x-5 gap-y-2 pt-3 border-t border-line text-xs">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={p.visible}
+                          onChange={(e) => onUpdateDb(updateSubscriptionPlan(db, p.id, { visible: e.target.checked }))}
+                        />
+                        Visible sur la page commerciale
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(p.recommended)}
+                          onChange={(e) => onUpdateDb(updateSubscriptionPlan(db, p.id, { recommended: e.target.checked }))}
+                        />
+                        Plan recommandé
+                      </label>
+                      <label
+                        className={`flex items-center gap-2 ${orgsOnPlan > 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                        title={
+                          orgsOnPlan > 0
+                            ? `Impossible d’archiver : ${orgsOnPlan} organisation(s) utilisent encore ce plan. Vous pouvez le masquer des nouvelles souscriptions.`
+                            : 'Archiver ce plan (historique conservé, non sélectionnable pour de nouvelles souscriptions)'
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={orgsOnPlan > 0}
+                          checked={Boolean(p.archived)}
+                          onChange={(e) => onUpdateDb(updateSubscriptionPlan(db, p.id, { archived: e.target.checked }))}
+                        />
+                        Archivé (aucune organisation dessus)
+                      </label>
                     </div>
                   </ElevatedCard>
-                ))}
+                  );
+                })}
+                </div>
               </div>
             )}
 
