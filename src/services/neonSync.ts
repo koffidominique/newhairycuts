@@ -6,11 +6,14 @@ export interface NeonStateResult {
   updatedAt: string | null;
 }
 
-export async function fetchNeonState(): Promise<NeonStateResult> {
+export async function fetchNeonState(authToken?: string | null): Promise<NeonStateResult> {
   try {
     const res = await fetch('/api/state', {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
     });
     if (!res.ok) {
       return { connected: false, payload: null, updatedAt: null };
@@ -33,13 +36,14 @@ export async function fetchNeonState(): Promise<NeonStateResult> {
   }
 }
 
-export async function pushNeonState(db: HairyCutDatabase): Promise<boolean> {
+export async function pushNeonState(db: HairyCutDatabase, authToken?: string | null): Promise<boolean> {
   try {
     const res = await fetch('/api/state', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'hairycut-app',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       },
       body: JSON.stringify(db),
     });

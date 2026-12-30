@@ -11,6 +11,11 @@ import {
   SegmentedControl,
 } from '../ui/MotionPrimitives';
 import { closeCashSession, createExpenseRecord } from '../../services/hairycutStore';
+import {
+  closeCashSessionViaApi,
+  createExpenseViaApi,
+  openCashSessionViaApi,
+} from '../../services/tenantApiClient';
 
 export function SalonFinanceView({
   db,
@@ -18,13 +23,19 @@ export function SalonFinanceView({
   operatorName,
   onUpdateDb,
   onNotify,
+  authToken,
+  onServerSynced,
 }: {
   db: HairyCutDatabase;
   establishment: Establishment;
   operatorName: string;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
+  /** Si présent, caisse et dépenses passent par les API serveur. */
+  authToken?: string | null;
+  onServerSynced?: () => void | Promise<void>;
 }) {
+  const [financeBusy, setFinanceBusy] = useState(false);
   const [subTab, setSubTab] = useState<'closing' | 'expenses' | 'commissions'>('closing');
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [expCategory, setExpCategory] = useState('Consommables');
@@ -59,24 +70,55 @@ export function SalonFinanceView({
   const commissions = db.commissions.filter((c) => c.establishmentId === establishment.id);
   const closings = db.cashClosings.filter((c) => c.establishmentId === establishment.id);
 
-  function handleOpenCash() {
-    onUpdateDb({
-      ...db,
-      cashSessionOpenByEst: {
-        ...db.cashSessionOpenByEst,
-        [establishment.id]: {
-          openedAt: new Date().toISOString(),
-          openingFloatXof: Math.round(openingFloatInput),
-          operatorName,
+  async function handleOpenCash() {
+    if (financeBusy) return;
+    setFinanceBusy(true);
+    try {
+      if (authToken) {
+        await openCashSessionViaApi(authToken, establishment.id, Math.round(openingFloatInput));
+        onNotify(`Caisse ouverte avec ${formatXof(openingFloatInput)}`, 'success');
+        await onServerSynced?.();
+        return;
+      }
+      onUpdateDb({
+        ...db,
+        cashSessionOpenByEst: {
+          ...db.cashSessionOpenByEst,
+          [establishment.id]: {
+            openedAt: new Date().toISOString(),
+            openingFloatXof: Math.round(openingFloatInput),
+            operatorName,
+          },
         },
-      },
-    });
-    onNotify(`Caisse ouverte avec ${formatXof(openingFloatInput)}`, 'success');
+      });
+      onNotify(`Caisse ouverte avec ${formatXof(openingFloatInput)}`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur ouverture de caisse.', 'error');
+    } finally {
+      setFinanceBusy(false);
+    }
   }
 
-  function handleCloseCash(e: React.FormEvent) {
+  async function handleCloseCash(e: React.FormEvent) {
     e.preventDefault();
+    if (financeBusy) return;
+    setFinanceBusy(true);
     try {
+      if (authToken) {
+        const { closing } = await closeCashSessionViaApi(
+          authToken,
+          establishment.id,
+          actualCashCount,
+          closingNotes
+        );
+        setClosingNotes('');
+        onNotify(
+          `Clôture enregistrée : théorique ${formatXof(closing.theoreticalBalanceXof)}, écart ${formatXof(closing.varianceXof)}.`,
+          'success'
+        );
+        await onServerSynced?.();
+        return;
+      }
       const next = closeCashSession(db, {
         establishmentId: establishment.id,
         actualBalanceXof: actualCashCount,
@@ -88,24 +130,48 @@ export function SalonFinanceView({
       onNotify('Clôture de caisse enregistrée et verrouillée.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur clôture', 'error');
+    } finally {
+      setFinanceBusy(false);
     }
   }
 
-  function handleAddExpense(e: React.FormEvent) {
+  async function handleAddExpense(e: React.FormEvent) {
     e.preventDefault();
-    const next = createExpenseRecord(db, {
-      establishmentId: establishment.id,
-      category: expCategory,
-      label: expLabel,
-      amountXof: expAmount,
-      paymentMethod: expMethod,
-      operatorName,
-      date: today,
-    });
-    onUpdateDb(next);
-    setExpenseOpen(false);
-    setExpLabel('');
-    onNotify('Dépense enregistrée.', 'success');
+    if (financeBusy) return;
+    setFinanceBusy(true);
+    try {
+      if (authToken) {
+        await createExpenseViaApi(authToken, establishment.id, {
+          category: expCategory,
+          label: expLabel,
+          amountXof: expAmount,
+          paymentMethod: expMethod,
+          date: today,
+        });
+        setExpenseOpen(false);
+        setExpLabel('');
+        onNotify('Dépense enregistrée.', 'success');
+        await onServerSynced?.();
+        return;
+      }
+      const next = createExpenseRecord(db, {
+        establishmentId: establishment.id,
+        category: expCategory,
+        label: expLabel,
+        amountXof: expAmount,
+        paymentMethod: expMethod,
+        operatorName,
+        date: today,
+      });
+      onUpdateDb(next);
+      setExpenseOpen(false);
+      setExpLabel('');
+      onNotify('Dépense enregistrée.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur dépense.', 'error');
+    } finally {
+      setFinanceBusy(false);
+    }
   }
 
   function handleExportCsv() {
@@ -156,13 +222,13 @@ export function SalonFinanceView({
           <ElevatedCard interactive={false} className="lg:col-span-6 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Session de caisse du jour</h3>
-              <span className="text-xs font-semibold text-[#0070F3]">
+              <span className="text-xs font-semibold text-black">
                 {openSession ? 'Ouverte' : 'Fermée'}
               </span>
             </div>
             {!openSession ? (
               <div className="space-y-4">
-                <p className="text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                <p className="text-sm text-black dark:text-white">
                   Ouvrez une session de caisse en déclarant le fond de caisse initial.
                 </p>
                 <div>
@@ -183,24 +249,24 @@ export function SalonFinanceView({
               </div>
             ) : (
               <form onSubmit={handleCloseCash} className="space-y-4">
-                <div className="space-y-2 p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] text-sm">
+                <div className="space-y-2 p-4 rounded-xl bg-white dark:bg-black text-sm">
                   <div className="flex justify-between">
-                    <span className="text-[#52525B] dark:text-[#A1A1AA]">Fond d’ouverture</span>
+                    <span className="text-black dark:text-white">Fond d’ouverture</span>
                     <span className="font-mono tabular-nums">{formatXof(todayStats.opening)}</span>
                   </div>
-                  <div className="flex justify-between text-[#16A34A]">
+                  <div className="flex justify-between text-black">
                     <span>Entrées espèces</span>
                     <span className="font-mono tabular-nums">+{formatXof(todayStats.cashIn)}</span>
                   </div>
-                  <div className="flex justify-between text-[#E11D48]">
+                  <div className="flex justify-between text-black">
                     <span>Dépenses espèces</span>
                     <span className="font-mono tabular-nums">-{formatXof(todayStats.cashExpenses)}</span>
                   </div>
-                  <div className="flex justify-between text-[#E11D48]">
+                  <div className="flex justify-between text-black">
                     <span>Remboursements espèces</span>
                     <span className="font-mono tabular-nums">-{formatXof(todayStats.cashRefunds)}</span>
                   </div>
-                  <div className="pt-2 border-t border-[#D4D4D8] dark:border-[#2E2E32] flex justify-between font-bold text-base">
+                  <div className="pt-2 border-t border-black dark:border-white flex justify-between font-bold text-base">
                     <span>Solde théorique</span>
                     <span className="font-mono tabular-nums">{formatXof(todayStats.theoretical)}</span>
                   </div>
@@ -215,7 +281,7 @@ export function SalonFinanceView({
                     onChange={(e) => setActualCashCount(Number(e.target.value) || 0)}
                     className={INPUT_CLASS}
                   />
-                  <p className="mt-1 text-xs font-mono tabular-nums text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="mt-1 text-xs font-mono tabular-nums text-black dark:text-white">
                     Écart calculé : {formatXof(actualCashCount - todayStats.theoretical)}
                   </p>
                 </div>
@@ -242,29 +308,29 @@ export function SalonFinanceView({
               {closings.map((c) => (
                 <div
                   key={c.id}
-                  className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A] text-sm"
+                  className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-sm"
                 >
-                  <div className="flex justify-between text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  <div className="flex justify-between text-xs text-black dark:text-white">
                     <span>{formatDateTimeFr(c.closedAt)}</span>
                     <span>{c.operatorName}</span>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
                     <div>
-                      <p className="text-[#71717A]">Théorique</p>
+                      <p className="text-black">Théorique</p>
                       <p className="font-bold">{formatXof(c.theoreticalBalanceXof)}</p>
                     </div>
                     <div>
-                      <p className="text-[#71717A]">Réel</p>
+                      <p className="text-black">Réel</p>
                       <p className="font-bold">{formatXof(c.actualBalanceXof)}</p>
                     </div>
                     <div>
-                      <p className="text-[#71717A]">Écart</p>
-                      <p className={`font-bold ${c.varianceXof === 0 ? 'text-[#16A34A]' : 'text-[#D97706]'}`}>
+                      <p className="text-black">Écart</p>
+                      <p className={`font-bold ${c.varianceXof === 0 ? 'text-black' : 'text-black'}`}>
                         {formatXof(c.varianceXof)}
                       </p>
                     </div>
                   </div>
-                  {c.notes && <p className="mt-2 text-xs text-[#52525B] dark:text-[#A1A1AA]">{c.notes}</p>}
+                  {c.notes && <p className="mt-2 text-xs text-black dark:text-white">{c.notes}</p>}
                 </div>
               ))}
             </div>
@@ -276,7 +342,7 @@ export function SalonFinanceView({
         <ElevatedCard interactive={false} className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-[#F4F4F5] dark:bg-[#141414] text-left text-xs text-[#52525B] dark:text-[#A1A1AA] border-b border-[#E4E4E7] dark:border-[#27272A]">
+              <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Date</th>
                   <th className="px-5 py-3 font-semibold">Catégorie</th>
@@ -285,13 +351,13 @@ export function SalonFinanceView({
                   <th className="px-5 py-3 font-semibold text-right">Montant</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+              <tbody className="divide-y divide-black dark:divide-white">
                 {expenses.map((ex) => (
-                  <tr key={ex.id} className="hover:bg-[#F4F4F5]/60 dark:hover:bg-[#141414]/60">
+                  <tr key={ex.id} className="hover:bg-white/60 dark:hover:bg-black/60">
                     <td className="px-5 py-3 font-mono text-xs">{ex.date}</td>
                     <td className="px-5 py-3 text-xs">{ex.category}</td>
                     <td className="px-5 py-3 font-medium">{ex.label}</td>
-                    <td className="px-5 py-3 text-xs text-[#52525B] dark:text-[#A1A1AA]">{ex.paymentMethod}</td>
+                    <td className="px-5 py-3 text-xs text-black dark:text-white">{ex.paymentMethod}</td>
                     <td className="px-5 py-3 font-mono font-bold tabular-nums text-right">
                       {formatXof(ex.amountXof)}
                     </td>
@@ -307,7 +373,7 @@ export function SalonFinanceView({
         <ElevatedCard interactive={false} className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-[#F4F4F5] dark:bg-[#141414] text-left text-xs text-[#52525B] dark:text-[#A1A1AA] border-b border-[#E4E4E7] dark:border-[#27272A]">
+              <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Ticket</th>
                   <th className="px-5 py-3 font-semibold">Coiffeur</th>
@@ -317,15 +383,15 @@ export function SalonFinanceView({
                   <th className="px-5 py-3 font-semibold text-right">Commission</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+              <tbody className="divide-y divide-black dark:divide-white">
                 {commissions.map((c) => (
-                  <tr key={c.id} className="hover:bg-[#F4F4F5]/60 dark:hover:bg-[#141414]/60">
+                  <tr key={c.id} className="hover:bg-white/60 dark:hover:bg-black/60">
                     <td className="px-5 py-3 font-mono text-xs font-semibold">{c.ticketReference}</td>
                     <td className="px-5 py-3 font-medium">{c.stylistName}</td>
                     <td className="px-5 py-3 text-xs">{c.kind === 'service' ? 'Prestation' : 'Produit'}</td>
                     <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(c.baseAmountXof)}</td>
                     <td className="px-5 py-3 font-mono tabular-nums text-right">{c.ratePercent}%</td>
-                    <td className="px-5 py-3 font-mono font-bold tabular-nums text-right text-[#0070F3]">
+                    <td className="px-5 py-3 font-mono font-bold tabular-nums text-right text-black">
                       {formatXof(c.commissionXof)}
                     </td>
                   </tr>

@@ -788,6 +788,144 @@ export function updateVendorSubOrderStatus(
   );
 }
 
+export function isSubOrderPaid(db: HairyCutDatabase, subOrderId: string): boolean {
+  return db.auditLogs.some(
+    (a) => a.action === 'PAYMENT_RECORDED' && a.entityType === 'sub_order' && a.entityId === subOrderId
+  );
+}
+
+/**
+ * Encaissement d'une sous-commande en mode démo local. Même sémantique que
+ * l'API serveur (`recordSubOrderPayment`) : montant au moins égal au total
+ * de la sous-commande, refus du double encaissement, marqueur d'audit
+ * `PAYMENT_RECORDED` rattaché à la sous-commande.
+ */
+export function recordSubOrderPaymentLocal(
+  db: HairyCutDatabase,
+  orderId: string,
+  subOrderId: string,
+  establishmentId: string,
+  actorName: string,
+  method: Exclude<PaymentMethod, 'combined'>,
+  collectedXof?: number
+): HairyCutDatabase {
+  const order = db.orders.find((o) => o.id === orderId);
+  if (!order) throw new Error('Commande introuvable.');
+  const sub = order.subOrders.find((s) => s.id === subOrderId);
+  if (!sub) throw new Error('Sous-commande introuvable.');
+  if (sub.establishmentId !== establishmentId) {
+    throw new Error('Action interdite : vous ne pouvez encaisser que vos propres sous-commandes.');
+  }
+  const expected = sub.subtotalXof;
+  const collected = collectedXof ?? expected;
+  if (collected < expected) {
+    throw new Error(`Montant encaissé insuffisant : ${collected} FCFA reçu, ${expected} FCFA attendus pour ${sub.reference}.`);
+  }
+  if (isSubOrderPaid(db, subOrderId)) {
+    throw new Error(`Paiement déjà enregistré pour ${sub.reference}.`);
+  }
+  const withAudit = appendAudit(db, {
+    actorName,
+    actorRole: 'vendor',
+    action: 'PAYMENT_RECORDED',
+    entityType: 'sub_order',
+    entityId: sub.id,
+    details: `Encaissement ${collected} FCFA (${method}) pour ${sub.reference} (mode démo local).`,
+    establishmentId,
+  });
+  const allPaid = order.subOrders.every((s) => s.id === subOrderId || isSubOrderPaid(withAudit, s.id));
+  if (!allPaid) return withAudit;
+  return {
+    ...withAudit,
+    orders: withAudit.orders.map((o) => (o.id === orderId ? { ...o, paymentStatus: 'confirmed' as const } : o)),
+  };
+}
+
+export interface LocalSettlementCandidate {
+  orderId: string;
+  subOrderId: string;
+  subOrderReference: string;
+  vendorReferenceXof: number;
+  markupXof: number;
+  netXof: number;
+}
+
+function settledSubIdsLocal(db: HairyCutDatabase, establishmentId: string): Set<string> {
+  const ids = new Set<string>();
+  for (const audit of db.auditLogs) {
+    if (audit.action !== 'SETTLEMENT_CREATED' || audit.establishmentId !== establishmentId) continue;
+    const match = /\[subs:([^\]]+)\]/.exec(audit.details);
+    if (!match) continue;
+    for (const id of match[1].split(',')) {
+      const trimmed = id.trim();
+      if (trimmed) ids.add(trimmed);
+    }
+  }
+  return ids;
+}
+
+export function collectPendingSettlementLocal(db: HairyCutDatabase, establishmentId: string) {
+  const settled = settledSubIdsLocal(db, establishmentId);
+  const items: LocalSettlementCandidate[] = [];
+  for (const order of db.orders) {
+    for (const sub of order.subOrders) {
+      if (sub.establishmentId !== establishmentId) continue;
+      if (sub.status !== 'delivered') continue;
+      if (settled.has(sub.id)) continue;
+      if (!isSubOrderPaid(db, sub.id)) continue;
+      items.push({
+        orderId: order.id,
+        subOrderId: sub.id,
+        subOrderReference: sub.reference,
+        vendorReferenceXof: sub.subtotalXof,
+        markupXof: sub.platformCommissionXof,
+        netXof: sub.vendorNetXof,
+      });
+    }
+  }
+  return {
+    items,
+    vendorReferenceTotalXof: items.reduce((sum, i) => sum + i.vendorReferenceXof, 0),
+    platformMarkupTotalXof: items.reduce((sum, i) => sum + i.markupXof, 0),
+    netPayableXof: items.reduce((sum, i) => sum + i.netXof, 0),
+  };
+}
+
+export function createLocalSettlement(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  actorName: string
+): { db: HairyCutDatabase; reference: string; items: LocalSettlementCandidate[]; netPayableXof: number } {
+  const pending = collectPendingSettlementLocal(db, establishmentId);
+  if (pending.items.length === 0) {
+    throw new Error('Aucune sous-commande livrée et payée en attente de règlement.');
+  }
+  const reference = `REG-${Math.floor(1000 + Math.random() * 9000)}`;
+  const nextDb = appendAudit(db, {
+    actorName,
+    actorRole: 'vendor',
+    action: 'SETTLEMENT_CREATED',
+    entityType: 'settlement',
+    entityId: reference,
+    details: `Règlement ${reference} créé (mode démo local) : net vendeur ${pending.netPayableXof} FCFA sur ${pending.items.length} sous-commande(s). [subs:${pending.items.map((i) => i.subOrderId).join(',')}]`,
+    establishmentId,
+  });
+  return { db: nextDb, reference, items: pending.items, netPayableXof: pending.netPayableXof };
+}
+
+export function listLocalSettlements(db: HairyCutDatabase, establishmentId: string) {
+  return db.auditLogs
+    .filter((a) => a.action === 'SETTLEMENT_CREATED' && a.establishmentId === establishmentId)
+    .map((a) => {
+      const match = /net vendeur (\d+) FCFA/.exec(a.details);
+      return {
+        reference: a.entityId,
+        netPayableXof: match ? Number(match[1]) : 0,
+        createdAt: a.createdAt,
+      };
+    });
+}
+
 export function adjustInventory(
   db: HairyCutDatabase,
   input: {

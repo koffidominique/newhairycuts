@@ -45,6 +45,7 @@ import {
   SegmentedControl,
   SPRING_EASE,
 } from '../ui/MotionPrimitives';
+import { QueueWidget } from './QueueWidget';
 import {
   computeMarketplacePrice,
   createBookingWithConflictCheck,
@@ -56,6 +57,10 @@ import {
 } from '../../services/hairycutStore';
 import { PWAInstallButton } from '../shared/PWAControls';
 import { BrandLogo } from '../shared/BrandLogo';
+import {
+  createBookingViaApi,
+  createMarketplaceOrderViaApi,
+} from '../../services/tenantApiClient';
 
 export interface CartEntry {
   productId: string;
@@ -67,11 +72,16 @@ interface PublicPortalProps {
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNavigateUniverse: (universe: AppUniverse) => void;
   onOpenSignup: () => void;
+  onOpenAccount?: () => void;
+  accountLabel?: string;
   cart: CartEntry[];
   onChangeCart: (next: CartEntry[]) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
   darkMode: boolean;
   onToggleTheme: () => void;
+  /** Si présent, réservation et commande passent par les API serveur. */
+  userToken?: string | null;
+  onServerSynced?: () => void | Promise<void>;
 }
 
 export function PublicPortal({
@@ -79,12 +89,17 @@ export function PublicPortal({
   onUpdateDb,
   onNavigateUniverse,
   onOpenSignup,
+  onOpenAccount,
+  accountLabel,
   cart,
   onChangeCart,
   onNotify,
   darkMode,
   onToggleTheme,
+  userToken,
+  onServerSynced,
 }: PublicPortalProps) {
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
   const cms = getEffectiveCms(db);
   const clientPrefs = getEffectiveCustomerPreferences(db);
 
@@ -263,10 +278,34 @@ export function PublicPortal({
     setBookingDate(todayIsoDate());
   }
 
-  function handleConfirmBooking(e: React.FormEvent) {
+  async function handleConfirmBooking(e: React.FormEvent) {
     e.preventDefault();
-    if (!bookingModalEst) return;
+    if (!bookingModalEst || checkoutBusy) return;
+    setCheckoutBusy(true);
     try {
+      if (userToken) {
+        const { booking } = await createBookingViaApi(
+          bookingModalEst.id,
+          {
+            serviceId: bookingServiceId,
+            staffId: bookingStylistId || undefined,
+            date: bookingDate,
+            startTime: bookingTime,
+            customerName: bookingName,
+            customerPhone: bookingPhone,
+            notes: bookingNotes || undefined,
+          },
+          userToken
+        );
+        setBookingModalEst(null);
+        setBookingNotes('');
+        onNotify(
+          `Rendez-vous enregistré (${booking.reference}) le ${booking.date} à ${booking.startTime} — en attente de confirmation du salon.`,
+          'success'
+        );
+        await onServerSynced?.();
+        return;
+      }
       const { db: nextDb, booking } = createBookingWithConflictCheck(db, {
         establishmentId: bookingModalEst.id,
         customerName: bookingName,
@@ -284,6 +323,8 @@ export function PublicPortal({
       onNotify(`Rendez-vous confirmé (${booking.reference}) à ${booking.startTime}`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Impossible de créer la réservation.', 'error');
+    } finally {
+      setCheckoutBusy(false);
     }
   }
 
@@ -319,9 +360,34 @@ export function PublicPortal({
     onChangeCart(next);
   }
 
-  function handleCheckout(e: React.FormEvent) {
+  async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
+    if (checkoutBusy) return;
+    setCheckoutBusy(true);
     try {
+      if (userToken) {
+        const { order } = await createMarketplaceOrderViaApi(
+          {
+            items: cart,
+            fulfillmentMode: checkoutMode,
+            deliveryAddress: checkoutAddress,
+            paymentMethod: checkoutPayment,
+            customerName: checkoutName,
+            customerPhone: checkoutPhone,
+            idempotencyKey: generateId('idem_ord'),
+          },
+          userToken
+        );
+        onChangeCart([]);
+        setCartOpen(false);
+        onNotify(
+          `Commande ${order.reference} enregistrée (${order.subOrders.length} sous-commande(s) vendeur, total ${formatXof(order.totalXof)})`,
+          'success'
+        );
+        await onServerSynced?.();
+        onNavigateUniverse('customer');
+        return;
+      }
       const { db: nextDb, order } = createMarketplaceOrder(db, {
         customerUserId: 'usr_client_1',
         customerName: checkoutName,
@@ -342,16 +408,18 @@ export function PublicPortal({
       onNavigateUniverse('customer');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la commande.', 'error');
+    } finally {
+      setCheckoutBusy(false);
     }
   }
 
   const totalServicesCount = db.services.filter((s) => s.active).length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAFA] dark:bg-black text-[#0A0A0A] dark:text-[#FAFAFA]">
+    <div className="min-h-screen flex flex-col bg-white dark:bg-black text-black dark:text-white">
       {/* CMS Campaign / Announcement Banner */}
       {cms.announcementEnabled && cms.announcementText.trim() && (
-        <div className="bg-[#0A0A0A] text-white dark:bg-white dark:text-[#0A0A0A] px-4 py-2 text-xs">
+        <div className="bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-xs">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3 text-center">
             <span>{cms.announcementText}</span>
             {cms.announcementCta.trim() && (
@@ -368,7 +436,7 @@ export function PublicPortal({
       )}
 
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-b-[1.5px] border-[#E4E4E7] dark:border-[#27272A] shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_18px_rgba(0,0,0,0.6)]">
+      <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-black/95 backdrop-blur-md border-b-[1.5px] border-black dark:border-white shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_18px_rgba(0,0,0,0.6)]">
         <div className="max-w-7xl mx-auto h-full px-6 flex items-center justify-between gap-8">
           <button
             type="button"
@@ -381,14 +449,14 @@ export function PublicPortal({
             <BrandLogo size="md" />
           </button>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#52525B] dark:text-[#A1A1AA]">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-black dark:text-white">
             <button
               type="button"
               onClick={() => setTab('home')}
               className={`whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 transition-colors duration-150 ${
                 tab === 'home'
-                  ? 'text-[#0A0A0A] dark:text-white border-[#0A0A0A] dark:border-white'
-                  : 'border-transparent hover:text-[#0A0A0A] dark:hover:text-white'
+                  ? 'text-black dark:text-white border-black dark:border-white'
+                  : 'border-transparent hover:text-black dark:hover:text-white'
               }`}
             >
               Accueil
@@ -398,8 +466,8 @@ export function PublicPortal({
               onClick={() => setTab('salons')}
               className={`whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 transition-colors duration-150 ${
                 tab === 'salons' || tab === 'salon_detail'
-                  ? 'text-[#0A0A0A] dark:text-white border-[#0A0A0A] dark:border-white'
-                  : 'border-transparent hover:text-[#0A0A0A] dark:hover:text-white'
+                  ? 'text-black dark:text-white border-black dark:border-white'
+                  : 'border-transparent hover:text-black dark:hover:text-white'
               }`}
             >
               Salons
@@ -409,8 +477,8 @@ export function PublicPortal({
               onClick={() => setTab('boutique')}
               className={`whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 transition-colors duration-150 ${
                 tab === 'boutique'
-                  ? 'text-[#0A0A0A] dark:text-white border-[#0A0A0A] dark:border-white'
-                  : 'border-transparent hover:text-[#0A0A0A] dark:hover:text-white'
+                  ? 'text-black dark:text-white border-black dark:border-white'
+                  : 'border-transparent hover:text-black dark:hover:text-white'
               }`}
             >
               Boutique
@@ -423,18 +491,18 @@ export function PublicPortal({
               }}
               className={`whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 transition-colors duration-150 ${
                 tab === 'editorial' || tab === 'editorial_detail'
-                  ? 'text-[#0A0A0A] dark:text-white border-[#0A0A0A] dark:border-white'
-                  : 'border-transparent hover:text-[#0A0A0A] dark:hover:text-white'
+                  ? 'text-black dark:text-white border-black dark:border-white'
+                  : 'border-transparent hover:text-black dark:hover:text-white'
               }`}
             >
               Conseil &amp; Actu
             </button>
             <button
               type="button"
-              onClick={() => onNavigateUniverse('customer')}
-              className="whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 border-transparent hover:text-[#0A0A0A] dark:hover:text-white transition-colors duration-150"
+              onClick={() => (onOpenAccount ? onOpenAccount() : onNavigateUniverse('customer'))}
+              className="whitespace-nowrap shrink-0 cursor-pointer pb-0.5 border-b-2 border-transparent hover:text-black dark:hover:text-white transition-colors duration-150"
             >
-              Mon compte
+              {accountLabel ?? 'Mon compte'}
             </button>
           </nav>
 
@@ -447,7 +515,7 @@ export function PublicPortal({
       </header>
 
       {/* Mobile navigation strip */}
-      <div className="md:hidden flex items-center gap-2 overflow-x-auto px-4 py-2 bg-white dark:bg-[#0A0A0A] border-b border-[#E4E4E7] dark:border-[#27272A]">
+      <div className="md:hidden flex items-center gap-2 overflow-x-auto px-4 py-2 bg-white dark:bg-black border-b border-black dark:border-white">
         {(
           [
             ['home', 'Accueil'],
@@ -462,8 +530,8 @@ export function PublicPortal({
             onClick={() => setTab(k)}
             className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 ${
               tab === k || (k === 'editorial' && tab === 'editorial_detail')
-                ? 'bg-[#0A0A0A] text-white dark:bg-white dark:text-[#0A0A0A]'
-                : 'text-[#52525B] dark:text-[#A1A1AA]'
+                ? 'bg-black text-white dark:bg-white dark:text-black'
+                : 'text-black dark:text-white'
             }`}
           >
             {label}
@@ -471,10 +539,10 @@ export function PublicPortal({
         ))}
         <button
           type="button"
-          onClick={() => onNavigateUniverse('customer')}
-          className="px-3 py-1.5 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] whitespace-nowrap shrink-0"
+          onClick={() => (onOpenAccount ? onOpenAccount() : onNavigateUniverse('customer'))}
+          className="px-3 py-1.5 text-xs font-medium text-black dark:text-white whitespace-nowrap shrink-0"
         >
-          Mon compte
+          {accountLabel ?? 'Mon compte'}
         </button>
       </div>
 
@@ -484,40 +552,32 @@ export function PublicPortal({
           {tab === 'home' && (
             <div>
               {/* Hero Split with Vercel grid & strong elevation */}
-              <section className="hc-grid-bg border-b-[1.5px] border-[#E4E4E7] dark:border-[#27272A]">
+              <section className="hc-grid-bg border-b-[1.5px] border-black dark:border-white">
                 <div className="max-w-7xl mx-auto px-6 py-12 lg:py-20">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
                     <div className="lg:col-span-6 flex flex-col justify-center">
-                      <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-4">
+                      <p className="text-xs font-medium text-black dark:text-white mb-4">
                         {cms.heroEyebrow}
                       </p>
-                      <h1 className="text-3xl sm:text-5xl lg:text-[3.1rem] font-extrabold tracking-tight leading-[1.08] text-[#0A0A0A] dark:text-white">
+                      <h1 className="text-3xl sm:text-5xl lg:text-[3.1rem] font-extrabold tracking-tight leading-[1.08] text-black dark:text-white">
                         {cms.heroTitle}
                       </h1>
-                      <p className="mt-5 text-base sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-xl leading-relaxed">
+                      <p className="mt-5 text-base sm:text-lg text-black dark:text-white max-w-xl leading-relaxed">
                         {cms.heroSubtitle}
                       </p>
+                      <p className="mt-4 text-base sm:text-lg font-bold text-black dark:text-white max-w-xl leading-relaxed">
+                        HairyCut : gérez votre salon, développez votre clientèle et faites grandir votre activité. Une plateforme. Des professionnels. Un univers capillaire connecté.
+                      </p>
                       <div className="mt-8 flex flex-wrap items-center gap-3">
-                        <MotionButton size="lg" onClick={() => setTab('salons')}>
+                        <MotionButton size="lg" onClick={onOpenSignup}>
                           {cms.heroPrimaryCta}
                           <ArrowRight className="w-4 h-4" />
                         </MotionButton>
-                        <MotionButton variant="secondary" size="lg" onClick={() => setTab('boutique')}>
+                        <MotionButton variant="secondary" size="lg" onClick={() => setTab('editorial')}>
                           {cms.heroSecondaryCta}
                         </MotionButton>
-                        <MotionButton
-                          variant="accent"
-                          size="lg"
-                          onClick={() => onNavigateUniverse('salon')}
-                        >
-                          Ouvrir le Dashboard Pro
-                        </MotionButton>
-                        <MotionButton
-                          variant="ghost"
-                          size="lg"
-                          onClick={onOpenSignup}
-                        >
-                          Inscrire mon salon
+                        <MotionButton variant="ghost" size="lg" onClick={() => setTab('salons')}>
+                          Découvrir les salons
                         </MotionButton>
                       </div>
                     </div>
@@ -552,11 +612,11 @@ export function PublicPortal({
                       { label: 'Paiement boutique', value: 'Espèces', hint: 'À la livraison coordonnée' },
                     ].map((kpi) => (
                       <ElevatedCard key={kpi.label} className="p-5">
-                        <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">{kpi.label}</p>
-                        <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[#0A0A0A] dark:text-white">
+                        <p className="text-xs font-medium text-black dark:text-white">{kpi.label}</p>
+                        <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-black dark:text-white">
                           {kpi.value}
                         </p>
-                        <p className="mt-1 text-xs text-[#71717A] dark:text-[#A1A1AA]">{kpi.hint}</p>
+                        <p className="mt-1 text-xs text-black dark:text-white">{kpi.hint}</p>
                       </ElevatedCard>
                     ))}
                   </div>
@@ -567,10 +627,10 @@ export function PublicPortal({
               <section className="max-w-7xl mx-auto px-6 py-16">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
                   <div>
-                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
                       Salons à la une à Abidjan
                     </h2>
-                    <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                    <p className="mt-1.5 text-sm text-black dark:text-white">
                       Consultez les prestations, les tarifs en FCFA et réservez un créneau garanti.
                     </p>
                   </div>
@@ -597,7 +657,7 @@ export function PublicPortal({
                           setTab('salon_detail');
                         }}
                       >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-[#F4F4F5] dark:bg-[#141414]">
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-white dark:bg-black">
                           <SafeImage
                             src={salon.imageUrl}
                             alt={salon.name}
@@ -605,21 +665,21 @@ export function PublicPortal({
                           />
                         </div>
                         <div className="p-5 flex-1 flex flex-col">
-                          <div className="flex items-center gap-2 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <div className="flex items-center gap-2 text-xs text-black dark:text-white">
                             <span>{salon.commune}</span>
                             <span aria-hidden="true">·</span>
                             <span>{salon.rating.toFixed(1)} ({salon.reviewCount} avis)</span>
                             <span aria-hidden="true">·</span>
                             <span>{srvCount} prestations</span>
                           </div>
-                          <h3 className="mt-2 text-lg font-bold text-[#0A0A0A] dark:text-white">
+                          <h3 className="mt-2 text-lg font-bold text-black dark:text-white">
                             {salon.name}
                           </h3>
-                          <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 flex-1">
+                          <p className="mt-1.5 text-sm text-black dark:text-white line-clamp-2 flex-1">
                             {salon.description}
                           </p>
-                          <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2">
-                            <span className="text-sm font-mono font-semibold tabular-nums text-[#0A0A0A] dark:text-white">
+                          <div className="mt-4 pt-4 border-t border-black dark:border-white flex items-center justify-between gap-2">
+                            <span className="text-sm font-mono font-semibold tabular-nums text-black dark:text-white">
                               Dès {formatXof(Number.isFinite(minPrice) ? minPrice : 5000)}
                             </span>
                             <MotionButton
@@ -643,10 +703,10 @@ export function PublicPortal({
               <section className="max-w-7xl mx-auto px-6 pb-20">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
                   <div>
-                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
                       Boutique multi-vendeurs
                     </h2>
-                    <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                    <p className="mt-1.5 text-sm text-black dark:text-white">
                       Soins capillaires, élixirs barbe et matériel professionnel vendus directement par les salons.
                     </p>
                   </div>
@@ -674,26 +734,26 @@ export function PublicPortal({
                     ).publicPriceXof;
                     return (
                       <ElevatedCard key={prod.id} className="overflow-hidden flex flex-col">
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-[#F4F4F5] dark:bg-[#141414]">
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-white dark:bg-black">
                           <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
                         </div>
                         <div className="p-5 flex-1 flex flex-col">
-                          <div className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <div className="text-xs text-black dark:text-white">
                             {prod.category} · {vendor?.commune ?? 'Abidjan'} · {prod.stockQty} en stock
                           </div>
-                          <h3 className="mt-2 text-base font-bold text-[#0A0A0A] dark:text-white">
+                          <h3 className="mt-2 text-base font-bold text-black dark:text-white">
                             {prod.name}
                           </h3>
-                          <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 flex-1">
+                          <p className="mt-1 text-xs text-black dark:text-white line-clamp-2 flex-1">
                             {prod.description}
                           </p>
-                          <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-3">
+                          <div className="mt-4 pt-4 border-t border-black dark:border-white flex items-center justify-between gap-3">
                             <div>
-                              <span className="text-base font-bold font-mono tabular-nums text-[#0A0A0A] dark:text-white">
+                              <span className="text-base font-bold font-mono tabular-nums text-black dark:text-white">
                                 {formatXof(publicPrice)}
                               </span>
                               {prod.promoPriceXof && (
-                                <span className="ml-2 text-xs font-mono line-through text-[#71717A]">
+                                <span className="ml-2 text-xs font-mono line-through text-black">
                                   {formatXof(originalPublicPrice)}
                                 </span>
                               )}
@@ -712,13 +772,13 @@ export function PublicPortal({
 
               {/* Dynamic CMS: Vision & Features */}
               {cms.features.some((f) => f.active) && (
-                <section className="border-y-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0A0A0A]">
+                <section className="border-y-[1.5px] border-black dark:border-white bg-white dark:bg-black">
                   <div className="max-w-7xl mx-auto px-6 py-16">
                     <div className="max-w-2xl mb-10">
-                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
                         {cms.visionTitle}
                       </h2>
-                      <p className="mt-2.5 text-sm sm:text-base text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                      <p className="mt-2.5 text-sm sm:text-base text-black dark:text-white leading-relaxed">
                         {cms.visionBody}
                       </p>
                     </div>
@@ -727,13 +787,13 @@ export function PublicPortal({
                         .filter((f) => f.active)
                         .map((feat, idx) => (
                           <ElevatedCard key={feat.id} interactive={false} className="p-5 flex flex-col gap-2">
-                            <span className="font-mono text-xs font-semibold text-[#0070F3]">
+                            <span className="font-mono text-xs font-semibold text-black">
                               0{idx + 1}
                             </span>
-                            <h3 className="text-base font-bold text-[#0A0A0A] dark:text-white">
+                            <h3 className="text-base font-bold text-black dark:text-white">
                               {feat.title}
                             </h3>
-                            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                            <p className="text-xs text-black dark:text-white leading-relaxed">
                               {feat.description}
                             </p>
                           </ElevatedCard>
@@ -746,7 +806,7 @@ export function PublicPortal({
               {/* Dynamic CMS: Testimonials */}
               {cms.testimonials.some((t) => t.visible) && (
                 <section className="max-w-7xl mx-auto px-6 py-16">
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white mb-8">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white mb-8">
                     {cms.testimonialsTitle}
                   </h2>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -754,12 +814,12 @@ export function PublicPortal({
                       .filter((t) => t.visible)
                       .map((t) => (
                         <ElevatedCard key={t.id} interactive={false} className="p-6 flex flex-col justify-between gap-4">
-                          <p className="text-sm text-[#3F3F46] dark:text-[#D4D4D8] leading-relaxed">
+                          <p className="text-sm text-black dark:text-white leading-relaxed">
                             « {t.quote} »
                           </p>
-                          <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                          <div className="pt-3 border-t border-black dark:border-white">
                             <p className="text-sm font-bold">{t.author}</p>
-                            <p className="text-xs text-[#71717A]">{t.role}</p>
+                            <p className="text-xs text-black">{t.role}</p>
                           </div>
                         </ElevatedCard>
                       ))}
@@ -772,10 +832,10 @@ export function PublicPortal({
                 <section className="max-w-7xl mx-auto px-6 py-16">
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
                     <div>
-                      <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-1.5">
+                      <p className="text-xs font-mono uppercase tracking-wider text-black mb-1.5">
                         Espace éditorial
                       </p>
-                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
                         {cms.newsTitle}
                       </h2>
                     </div>
@@ -792,22 +852,22 @@ export function PublicPortal({
                         onClick={() => openArticle(art.id)}
                       >
                         {art.imageUrl && (
-                          <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414] overflow-hidden">
+                          <div className="aspect-[16/10] w-full bg-white dark:bg-black overflow-hidden">
                             <SafeImage src={art.imageUrl} alt={art.title} className="w-full h-full" />
                           </div>
                         )}
                         <div className="p-5 flex-1 flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                            <span className="text-[#0070F3] truncate">{art.tag}</span>
-                            <span className="text-[#71717A] shrink-0">
+                            <span className="text-black truncate">{art.tag}</span>
+                            <span className="text-black shrink-0">
                               {art.readTimeMin ?? 3} min
                             </span>
                           </div>
                           <h3 className="text-base font-bold leading-snug line-clamp-2">{art.title}</h3>
-                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed line-clamp-3 flex-1">
+                          <p className="text-xs text-black dark:text-white leading-relaxed line-clamp-3 flex-1">
                             {art.summary}
                           </p>
-                          <div className="pt-2 text-xs font-semibold text-[#0A0A0A] dark:text-white inline-flex items-center gap-1">
+                          <div className="pt-2 text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1">
                             Lire l’article <ArrowRight className="w-3.5 h-3.5" />
                           </div>
                         </div>
@@ -819,16 +879,16 @@ export function PublicPortal({
 
               {/* Dynamic CMS: Business Model */}
               {(cms.revenuePillars ?? []).some((p) => p.active) && (
-                <section className="border-y-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0D0D0D]">
+                <section className="border-y-[1.5px] border-black dark:border-white bg-white dark:bg-black">
                   <div className="max-w-7xl mx-auto px-6 py-16">
                     <div className="max-w-2xl mb-10">
-                      <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-2">
+                      <p className="text-xs font-mono uppercase tracking-wider text-black mb-2">
                         Croissance durable
                       </p>
-                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0A0A0A] dark:text-white">
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
                         {cms.businessModelTitle}
                       </h2>
-                      <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                      <p className="mt-2 text-sm text-black dark:text-white leading-relaxed">
                         {cms.businessModelSubtitle}
                       </p>
                     </div>
@@ -838,20 +898,20 @@ export function PublicPortal({
                         .map((pillar, idx) => (
                           <ElevatedCard key={pillar.id} interactive={false} className="p-5 flex flex-col gap-3">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-xs text-[#71717A]">
+                              <span className="font-mono text-xs text-black">
                                 {String(idx + 1).padStart(2, '0')}
                               </span>
                               {pillar.badge && (
-                                <span className="text-[11px] font-mono text-[#0070F3]">
+                                <span className="text-[11px] font-mono text-black">
                                   {pillar.badge}
                                 </span>
                               )}
                             </div>
                             <div className="flex items-start gap-2">
-                              <TrendingUp className="w-4 h-4 text-[#0A0A0A] dark:text-white shrink-0 mt-0.5" />
+                              <TrendingUp className="w-4 h-4 text-black dark:text-white shrink-0 mt-0.5" />
                               <h3 className="text-sm font-bold leading-snug">{pillar.title}</h3>
                             </div>
-                            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                            <p className="text-xs text-black dark:text-white leading-relaxed">
                               {pillar.description}
                             </p>
                           </ElevatedCard>
@@ -866,21 +926,21 @@ export function PublicPortal({
                 <section className="max-w-7xl mx-auto px-6 py-20">
                   <ElevatedCard
                     interactive={false}
-                    className="p-8 sm:p-12 bg-[#0A0A0A] dark:bg-[#111111] text-white border-[#27272A] relative overflow-hidden"
+                    className="p-8 sm:p-12 bg-black dark:bg-black text-white border-black relative overflow-hidden"
                   >
                     <div className="relative z-10 max-w-3xl space-y-5">
-                      <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#60A5FA]">
+                      <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-black">
                         <Globe className="w-4 h-4" />
                         Côte d’Ivoire · Afrique francophone
                       </div>
                       <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
                         {cms.ambitionTitle}
                       </h2>
-                      <p className="text-sm sm:text-base text-[#D4D4D8] leading-relaxed">
+                      <p className="text-sm sm:text-base text-black leading-relaxed">
                         {cms.ambitionBody}
                       </p>
                       {cms.ambitionTagline && (
-                        <p className="pt-2 text-xs sm:text-sm font-medium text-[#A1A1AA] border-t border-[#27272A]">
+                        <p className="pt-2 text-xs sm:text-sm font-medium text-black border-t border-black">
                           {cms.ambitionTagline}
                         </p>
                       )}
@@ -913,16 +973,16 @@ export function PublicPortal({
             <section className="max-w-7xl mx-auto px-6 py-12">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-8">
                 <div>
-                  <h1 className="text-3xl font-extrabold tracking-tight text-[#0A0A0A] dark:text-white">
+                  <h1 className="text-3xl font-extrabold tracking-tight text-black dark:text-white">
                     Découvrir les salons
                   </h1>
-                  <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="mt-1.5 text-sm text-black dark:text-white">
                     Recherchez un établissement vérifié par commune, consultez ses tarifs et réservez en ligne.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="relative w-full sm:w-64">
-                    <Search className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-4 h-4 text-black absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       value={salonQuery}
                       onChange={(e) => setSalonQuery(e.target.value)}
@@ -952,7 +1012,7 @@ export function PublicPortal({
 
               {filteredSalons.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-12 text-center">
-                  <p className="text-base font-semibold text-[#0A0A0A] dark:text-white">
+                  <p className="text-base font-semibold text-black dark:text-white">
                     Aucun salon ne correspond à votre recherche.
                   </p>
                   <MotionButton
@@ -984,17 +1044,17 @@ export function PublicPortal({
                           <SafeImage src={salon.imageUrl} alt={salon.name} className="w-full h-full" />
                         </div>
                         <div className="p-5 flex-1 flex flex-col">
-                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <p className="text-xs text-black dark:text-white">
                             {salon.commune}, {salon.city} · {salon.seatCount} sièges · {salon.rating.toFixed(1)} / 5
                           </p>
-                          <h3 className="mt-2 text-lg font-bold text-[#0A0A0A] dark:text-white">
+                          <h3 className="mt-2 text-lg font-bold text-black dark:text-white">
                             {salon.name}
                           </h3>
-                          <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA] flex-1">
+                          <p className="mt-1.5 text-sm text-black dark:text-white flex-1">
                             {salon.description}
                           </p>
-                          <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2">
-                            <span className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <div className="mt-4 pt-4 border-t border-black dark:border-white flex items-center justify-between gap-2">
+                            <span className="text-xs text-black dark:text-white">
                               {services.length} prestations
                             </span>
                             <div className="flex items-center gap-2">
@@ -1010,10 +1070,10 @@ export function PublicPortal({
                                     'info'
                                   );
                                 }}
-                                className={`p-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] cursor-pointer ${
+                                className={`p-2 rounded-lg border border-black dark:border-white cursor-pointer ${
                                   clientPrefs.favoriteSalonIds.includes(salon.id)
-                                    ? 'text-[#E11D48]'
-                                    : 'text-[#71717A] hover:text-[#E11D48]'
+                                    ? 'text-black'
+                                    : 'text-black hover:text-black'
                                 }`}
                                 aria-label="Favori salon"
                               >
@@ -1065,16 +1125,16 @@ export function PublicPortal({
                 <div className="lg:col-span-5">
                   <ElevatedCard interactive={false} className="p-6 h-full flex flex-col justify-between">
                     <div>
-                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <p className="text-xs text-black dark:text-white">
                         {selectedSalon.commune} · {selectedSalon.city} · Note {selectedSalon.rating.toFixed(1)} ({selectedSalon.reviewCount} avis)
                       </p>
-                      <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold text-[#0A0A0A] dark:text-white">
+                      <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold text-black dark:text-white">
                         {selectedSalon.name}
                       </h1>
-                      <p className="mt-3 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                      <p className="mt-3 text-sm text-black dark:text-white leading-relaxed">
                         {selectedSalon.description}
                       </p>
-                      <div className="mt-5 space-y-2 text-sm text-[#3F3F46] dark:text-[#D4D4D8]">
+                      <div className="mt-5 space-y-2 text-sm text-black dark:text-white">
                         <div className="flex items-center gap-2">
                           <MapPin className="w-4 h-4 shrink-0" />
                           <span>{selectedSalon.address}</span>
@@ -1102,7 +1162,7 @@ export function PublicPortal({
                         </div>
                       </div>
                       {selectedSalon.openingHours?.length > 0 && (
-                        <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-[#71717A]">
+                        <div className="mt-4 pt-3 border-t border-black dark:border-white grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-black">
                           {selectedSalon.openingHours.slice(0, 6).map((h) => (
                             <div key={h.day} className="flex justify-between">
                               <span>{h.day.slice(0, 3)}</span>
@@ -1134,7 +1194,7 @@ export function PublicPortal({
                         <Heart
                           className={`w-4 h-4 ${
                             clientPrefs.favoriteSalonIds.includes(selectedSalon.id)
-                              ? 'text-[#E11D48] fill-current'
+                              ? 'text-black fill-current'
                               : ''
                           }`}
                         />
@@ -1144,8 +1204,26 @@ export function PublicPortal({
                 </div>
               </div>
 
+              <QueueWidget
+                establishmentId={selectedSalon.id}
+                establishmentName={selectedSalon.name}
+                services={db.services
+                  .filter((s) => s.establishmentId === selectedSalon.id && s.active)
+                  .map((s) => ({ id: s.id, name: s.name, durationMin: s.durationMin }))}
+                stylists={db.staff
+                  .filter(
+                    (s) =>
+                      s.establishmentId === selectedSalon.id &&
+                      s.active &&
+                      ['stylist', 'owner', 'manager', 'supervisor'].includes(s.role)
+                  )
+                  .map((s) => ({ id: s.id, name: s.fullName }))}
+                userToken={userToken ?? null}
+                onNotify={onNotify}
+              />
+
               <div className="mt-10">
-                <h2 className="text-xl font-bold text-[#0A0A0A] dark:text-white mb-5">
+                <h2 className="text-xl font-bold text-black dark:text-white mb-5">
                   Carte des prestations &amp; tarifs
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1154,14 +1232,14 @@ export function PublicPortal({
                     .map((srv) => (
                       <ElevatedCard key={srv.id} className="p-5 flex items-center justify-between gap-4">
                         <div>
-                          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <p className="text-xs text-black dark:text-white">
                             {srv.category} · {srv.durationMin} min
                           </p>
-                          <h3 className="mt-1 font-semibold text-[#0A0A0A] dark:text-white">{srv.name}</h3>
-                          <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">{srv.description}</p>
+                          <h3 className="mt-1 font-semibold text-black dark:text-white">{srv.name}</h3>
+                          <p className="mt-1 text-xs text-black dark:text-white">{srv.description}</p>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="font-mono font-bold tabular-nums text-[#0A0A0A] dark:text-white">
+                          <p className="font-mono font-bold tabular-nums text-black dark:text-white">
                             {formatXof(srv.priceXof)}
                           </p>
                           <MotionButton
@@ -1184,10 +1262,10 @@ export function PublicPortal({
             <section className="max-w-7xl mx-auto px-6 py-12">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-8">
                 <div>
-                  <h1 className="text-3xl font-extrabold tracking-tight text-[#0A0A0A] dark:text-white">
+                  <h1 className="text-3xl font-extrabold tracking-tight text-black dark:text-white">
                     Marketplace Boutique
                   </h1>
-                  <p className="mt-1.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="mt-1.5 text-sm text-black dark:text-white">
                     Commandez auprès de plusieurs salons en un seul panier : les sous-commandes sont réparties automatiquement.
                   </p>
                 </div>
@@ -1206,7 +1284,7 @@ export function PublicPortal({
                 />
                 <div className="flex items-center gap-3 w-full sm:w-auto">
                   <div className="relative flex-1 sm:w-60">
-                    <Search className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-4 h-4 text-black absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       value={productQuery}
                       onChange={(e) => setProductQuery(e.target.value)}
@@ -1244,26 +1322,26 @@ export function PublicPortal({
                         <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
                       </div>
                       <div className="p-5 flex-1 flex flex-col">
-                        <div className="flex items-center justify-between gap-2 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                        <div className="flex items-center justify-between gap-2 text-xs text-black dark:text-white">
                           <span className="truncate flex items-center gap-1">
                             <Store className="w-3.5 h-3.5 shrink-0" />
                             {vendor?.name ?? 'Salon'}
                           </span>
                           <span className="shrink-0">{prod.stockQty} disp.</span>
                         </div>
-                        <h3 className="mt-2 text-base font-bold text-[#0A0A0A] dark:text-white">
+                        <h3 className="mt-2 text-base font-bold text-black dark:text-white">
                           {prod.name}
                         </h3>
-                        <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 flex-1">
+                        <p className="mt-1 text-xs text-black dark:text-white line-clamp-2 flex-1">
                           {prod.description}
                         </p>
-                        <div className="mt-4 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                        <div className="mt-4 pt-4 border-t border-black dark:border-white flex items-center justify-between">
                           <div>
-                            <span className="font-mono font-bold tabular-nums text-[#0A0A0A] dark:text-white">
+                            <span className="font-mono font-bold tabular-nums text-black dark:text-white">
                               {formatXof(publicPrice)}
                             </span>
                             {prod.promoPriceXof && (
-                              <span className="ml-2 text-xs font-mono line-through text-[#71717A]">
+                              <span className="ml-2 text-xs font-mono line-through text-black">
                                 {formatXof(originalPublicPrice)}
                               </span>
                             )}
@@ -1280,10 +1358,10 @@ export function PublicPortal({
                                   'info'
                                 );
                               }}
-                              className={`p-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] cursor-pointer ${
+                              className={`p-2 rounded-lg border border-black dark:border-white cursor-pointer ${
                                 clientPrefs.favoriteProductIds.includes(prod.id)
-                                  ? 'text-[#E11D48]'
-                                  : 'text-[#71717A] hover:text-[#E11D48]'
+                                  ? 'text-black'
+                                  : 'text-black hover:text-black'
                               }`}
                               aria-label="Favori produit"
                             >
@@ -1311,18 +1389,18 @@ export function PublicPortal({
             <section className="max-w-7xl mx-auto px-6 py-12 space-y-10">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
                 <div className="max-w-2xl">
-                  <p className="text-xs font-mono uppercase tracking-wider text-[#0070F3] mb-2">
+                  <p className="text-xs font-mono uppercase tracking-wider text-black mb-2">
                     Espace éditorial · Communauté &amp; expertise
                   </p>
-                  <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0A0A0A] dark:text-white">
+                  <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-black dark:text-white">
                     {cms.editorialTitle || 'Conseil & Actu'}
                   </h1>
-                  <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                  <p className="mt-2 text-sm text-black dark:text-white leading-relaxed">
                     {cms.editorialSubtitle}
                   </p>
                 </div>
                 <div className="relative w-full lg:w-72">
-                  <Search className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-black absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     value={editorialQuery}
                     onChange={(e) => setEditorialQuery(e.target.value)}
@@ -1333,14 +1411,14 @@ export function PublicPortal({
               </div>
 
               {/* Theme filter row */}
-              <div className="flex flex-wrap items-center gap-2 border-b border-[#E4E4E7] dark:border-[#27272A] pb-4">
+              <div className="flex flex-wrap items-center gap-2 border-b border-black dark:border-white pb-4">
                 <button
                   type="button"
                   onClick={() => setEditorialTheme('all')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
                     editorialTheme === 'all'
-                      ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] dark:bg-white dark:text-[#0A0A0A] dark:border-white'
-                      : 'border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#0A0A0A] dark:hover:border-white'
+                      ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                      : 'border-black dark:border-white text-black dark:text-white hover:border-black dark:hover:border-white'
                   }`}
                 >
                   Toutes les rubriques ({publishedArticles.length})
@@ -1352,8 +1430,8 @@ export function PublicPortal({
                     onClick={() => setEditorialTheme(theme)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
                       editorialTheme === theme
-                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] dark:bg-white dark:text-[#0A0A0A] dark:border-white'
-                        : 'border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#0A0A0A] dark:hover:border-white'
+                        ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                        : 'border-black dark:border-white text-black dark:text-white hover:border-black dark:hover:border-white'
                     }`}
                   >
                     {theme}
@@ -1371,26 +1449,26 @@ export function PublicPortal({
                     className="overflow-hidden grid grid-cols-1 lg:grid-cols-12 cursor-pointer"
                     onClick={() => openArticle(featured.id)}
                   >
-                    <div className="lg:col-span-6 aspect-[16/10] lg:aspect-auto bg-[#F4F4F5] dark:bg-[#141414]">
+                    <div className="lg:col-span-6 aspect-[16/10] lg:aspect-auto bg-white dark:bg-black">
                       <SafeImage src={featured.imageUrl} alt={featured.title} className="w-full h-full" />
                     </div>
                     <div className="lg:col-span-6 p-7 sm:p-10 flex flex-col justify-center gap-4">
                       <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-                        <span className="text-[#0070F3] font-semibold">À la une · {featured.tag}</span>
-                        <span className="text-[#71717A]">{featured.publishedAt}</span>
-                        <span className="text-[#71717A]">{featured.readTimeMin ?? 4} min de lecture</span>
+                        <span className="text-black font-semibold">À la une · {featured.tag}</span>
+                        <span className="text-black">{featured.publishedAt}</span>
+                        <span className="text-black">{featured.readTimeMin ?? 4} min de lecture</span>
                       </div>
                       <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-snug">
                         {featured.title}
                       </h2>
-                      <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                      <p className="text-sm text-black dark:text-white leading-relaxed">
                         {featured.summary}
                       </p>
                       <div className="flex items-center justify-between pt-2">
-                        <span className="text-xs text-[#71717A]">
+                        <span className="text-xs text-black">
                           {featured.authorName || 'Équipe Éditoriale HairyCut'}
                         </span>
-                        <span className="text-xs font-bold inline-flex items-center gap-1.5 text-[#0A0A0A] dark:text-white">
+                        <span className="text-xs font-bold inline-flex items-center gap-1.5 text-black dark:text-white">
                           Lire le guide <ArrowRight className="w-3.5 h-3.5" />
                         </span>
                       </div>
@@ -1403,7 +1481,7 @@ export function PublicPortal({
               {filteredArticles.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-10 text-center space-y-2">
                   <p className="text-sm font-semibold">Aucun article trouvé</p>
-                  <p className="text-xs text-[#71717A]">
+                  <p className="text-xs text-black">
                     Essayez un autre mot-clé ou affichez toutes les rubriques.
                   </p>
                 </ElevatedCard>
@@ -1416,24 +1494,24 @@ export function PublicPortal({
                       onClick={() => openArticle(art.id)}
                     >
                       {art.imageUrl && (
-                        <div className="aspect-[16/10] w-full bg-[#F4F4F5] dark:bg-[#141414]">
+                        <div className="aspect-[16/10] w-full bg-white dark:bg-black">
                           <SafeImage src={art.imageUrl} alt={art.title} className="w-full h-full" />
                         </div>
                       )}
                       <div className="p-5 flex-1 flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                          <span className="text-[#0070F3] truncate">{art.tag}</span>
-                          <span className="text-[#71717A] shrink-0">{art.readTimeMin ?? 3} min</span>
+                          <span className="text-black truncate">{art.tag}</span>
+                          <span className="text-black shrink-0">{art.readTimeMin ?? 3} min</span>
                         </div>
                         <h3 className="text-base font-bold leading-snug">{art.title}</h3>
-                        <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed flex-1">
+                        <p className="text-xs text-black dark:text-white leading-relaxed flex-1">
                           {art.summary}
                         </p>
-                        <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-[11px]">
-                          <span className="text-[#71717A] truncate">
+                        <div className="pt-3 border-t border-black dark:border-white flex items-center justify-between text-[11px]">
+                          <span className="text-black truncate">
                             {art.authorName || 'Équipe Éditoriale'} · {art.publishedAt}
                           </span>
-                          <span className="font-semibold text-[#0A0A0A] dark:text-white inline-flex items-center gap-1 shrink-0">
+                          <span className="font-semibold text-black dark:text-white inline-flex items-center gap-1 shrink-0">
                             Lire <ArrowRight className="w-3 h-3" />
                           </span>
                         </div>
@@ -1454,27 +1532,27 @@ export function PublicPortal({
 
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-                  <span className="text-[#0070F3] font-semibold">{selectedArticle.tag}</span>
-                  <span className="text-[#71717A]">·</span>
-                  <span className="text-[#71717A]">{selectedArticle.publishedAt}</span>
-                  <span className="text-[#71717A]">·</span>
-                  <span className="text-[#71717A]">
+                  <span className="text-black font-semibold">{selectedArticle.tag}</span>
+                  <span className="text-black">·</span>
+                  <span className="text-black">{selectedArticle.publishedAt}</span>
+                  <span className="text-black">·</span>
+                  <span className="text-black">
                     {selectedArticle.readTimeMin ?? 3} min de lecture
                   </span>
                 </div>
-                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-[#0A0A0A] dark:text-white">
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-black dark:text-white">
                   {selectedArticle.title}
                 </h1>
-                <p className="text-base text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                <p className="text-base text-black dark:text-white leading-relaxed">
                   {selectedArticle.summary}
                 </p>
-                <p className="text-xs font-medium text-[#71717A]">
+                <p className="text-xs font-medium text-black">
                   Par {selectedArticle.authorName || 'Équipe Éditoriale HairyCut'}
                 </p>
               </div>
 
               {selectedArticle.imageUrl && (
-                <div className="aspect-[16/9] w-full rounded-2xl overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] bg-[#F4F4F5] dark:bg-[#141414]">
+                <div className="aspect-[16/9] w-full rounded-2xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black">
                   <SafeImage src={selectedArticle.imageUrl} alt={selectedArticle.title} className="w-full h-full" />
                 </div>
               )}
@@ -1487,17 +1565,17 @@ export function PublicPortal({
                   .map((para, idx) => (
                     <p
                       key={idx}
-                      className="text-sm sm:text-base text-[#27272A] dark:text-[#E4E4E7] leading-relaxed whitespace-pre-line"
+                      className="text-sm sm:text-base text-black dark:text-white leading-relaxed whitespace-pre-line"
                     >
                       {para}
                     </p>
                   ))}
               </ElevatedCard>
 
-              <ElevatedCard interactive={false} className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#F4F4F5] dark:bg-[#141414]">
+              <ElevatedCard interactive={false} className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-black">
                 <div>
                   <h3 className="text-base font-bold">Passer de la lecture à l’action</h3>
-                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="text-xs text-black dark:text-white">
                     Réservez un soin en salon partenaire ou commandez vos essentiels capillaires.
                   </p>
                 </div>
@@ -1524,11 +1602,11 @@ export function PublicPortal({
                           className="p-5 cursor-pointer space-y-1.5"
                           onClick={() => openArticle(related.id)}
                         >
-                          <p className="text-[11px] font-mono text-[#0070F3]">
+                          <p className="text-[11px] font-mono text-black">
                             {related.tag} · {related.readTimeMin ?? 3} min
                           </p>
                           <h3 className="text-sm font-bold leading-snug">{related.title}</h3>
-                          <p className="text-xs text-[#71717A] line-clamp-2">{related.summary}</p>
+                          <p className="text-xs text-black line-clamp-2">{related.summary}</p>
                         </ElevatedCard>
                       ))}
                   </div>
@@ -1540,9 +1618,9 @@ export function PublicPortal({
       </main>
 
       {/* Footer */}
-      <footer className="border-t-[1.5px] border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#0A0A0A]">
+      <footer className="border-t-[1.5px] border-black dark:border-white bg-white dark:bg-black">
         <div className="max-w-7xl mx-auto px-6 py-8 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-black dark:text-white">
             <div className="flex flex-wrap items-center gap-3">
               <BrandLogo size="sm" />
               <span>·</span>
@@ -1553,13 +1631,13 @@ export function PublicPortal({
               <span>Africa/Abidjan</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 font-medium">
-              <button type="button" onClick={() => setTab('salons')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+              <button type="button" onClick={() => setTab('salons')} className="hover:text-black dark:hover:text-white cursor-pointer">
                 Salons
               </button>
-              <button type="button" onClick={() => setTab('boutique')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+              <button type="button" onClick={() => setTab('boutique')} className="hover:text-black dark:hover:text-white cursor-pointer">
                 Boutique
               </button>
-              <button type="button" onClick={() => setTab('editorial')} className="hover:text-[#0A0A0A] dark:hover:text-white cursor-pointer">
+              <button type="button" onClick={() => setTab('editorial')} className="hover:text-black dark:hover:text-white cursor-pointer">
                 Conseil &amp; Actu
               </button>
               <PWAInstallButton size="sm" />
@@ -1569,7 +1647,7 @@ export function PublicPortal({
               </MotionButton>
             </div>
           </div>
-          <p className="text-[11px] text-[#71717A] border-t border-[#E4E4E7] dark:border-[#27272A] pt-4">
+          <p className="text-[11px] text-black border-t border-black dark:border-white pt-4">
             Une plateforme. Des professionnels. Un univers capillaire connecté.
           </p>
         </div>
@@ -1715,8 +1793,8 @@ export function PublicPortal({
       >
         {cartDetails.length === 0 ? (
           <div className="text-center py-12">
-            <ShoppingBag className="w-10 h-10 mx-auto text-[#A1A1AA] mb-3" />
-            <p className="text-sm font-medium text-[#0A0A0A] dark:text-white">Votre panier est vide.</p>
+            <ShoppingBag className="w-10 h-10 mx-auto text-black mb-3" />
+            <p className="text-sm font-medium text-black dark:text-white">Votre panier est vide.</p>
             <MotionButton
               variant="secondary"
               size="sm"
@@ -1735,7 +1813,7 @@ export function PublicPortal({
               {cartDetails.map((item) => (
                 <div
                   key={item.productId}
-                  className="p-3.5 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A] flex gap-3"
+                  className="p-3.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white flex gap-3"
                 >
                   <SafeImage
                     src={item.product.imageUrl}
@@ -1743,10 +1821,10 @@ export function PublicPortal({
                     className="w-16 h-16 rounded-lg shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-[#0A0A0A] dark:text-white truncate">
+                    <p className="text-sm font-semibold text-black dark:text-white truncate">
                       {item.product.name}
                     </p>
-                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] truncate">
+                    <p className="text-xs text-black dark:text-white truncate">
                       {item.establishmentName}
                     </p>
                     <div className="mt-2 flex items-center justify-between gap-2">
@@ -1754,7 +1832,7 @@ export function PublicPortal({
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.productId, -1)}
-                          className="w-7 h-7 rounded-md border border-[#D4D4D8] dark:border-[#3F3F46] bg-white dark:bg-[#0A0A0A] flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-md border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center cursor-pointer"
                           aria-label="Diminuer"
                         >
                           <Minus className="w-3 h-3" />
@@ -1765,7 +1843,7 @@ export function PublicPortal({
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.productId, 1)}
-                          className="w-7 h-7 rounded-md border border-[#D4D4D8] dark:border-[#3F3F46] bg-white dark:bg-[#0A0A0A] flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-md border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center cursor-pointer"
                           aria-label="Augmenter"
                         >
                           <Plus className="w-3 h-3" />
@@ -1773,13 +1851,13 @@ export function PublicPortal({
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.productId, -999)}
-                          className="ml-1 text-[#71717A] hover:text-[#E11D48] cursor-pointer"
+                          className="ml-1 text-black hover:text-black cursor-pointer"
                           aria-label="Retirer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <span className="text-xs font-mono font-bold tabular-nums text-[#0A0A0A] dark:text-white">
+                      <span className="text-xs font-mono font-bold tabular-nums text-black dark:text-white">
                         {formatXof(item.lineTotalXof)}
                       </span>
                     </div>
@@ -1788,7 +1866,7 @@ export function PublicPortal({
               ))}
             </div>
 
-            <div className="space-y-3 pt-4 border-t border-[#E4E4E7] dark:border-[#27272A]">
+            <div className="space-y-3 pt-4 border-t border-black dark:border-white">
               <SegmentedControl
                 layoutId="checkout-mode"
                 value={checkoutMode}
@@ -1829,20 +1907,20 @@ export function PublicPortal({
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#141414] border border-[#E4E4E7] dark:border-[#27272A] space-y-2 text-sm">
+            <div className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white space-y-2 text-sm">
               <div className="flex justify-between">
-                <span className="text-[#52525B] dark:text-[#A1A1AA]">Sous-total</span>
+                <span className="text-black dark:text-white">Sous-total</span>
                 <span className="font-mono tabular-nums">{formatXof(cartSubtotal)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#52525B] dark:text-[#A1A1AA]">Frais de livraison</span>
+                <span className="text-black dark:text-white">Frais de livraison</span>
                 <span className="font-mono tabular-nums">{formatXof(deliveryFee)}</span>
               </div>
-              <div className="pt-2 border-t border-[#D4D4D8] dark:border-[#2E2E32] flex justify-between font-bold text-[#0A0A0A] dark:text-white">
+              <div className="pt-2 border-t border-black dark:border-white flex justify-between font-bold text-black dark:text-white">
                 <span>Total à régler</span>
                 <span className="font-mono tabular-nums">{formatXof(cartSubtotal + deliveryFee)}</span>
               </div>
-              <p className="text-[11px] text-[#71717A] flex items-center gap-1.5 pt-1">
+              <p className="text-[11px] text-black flex items-center gap-1.5 pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 Livraison et encaissement coordonnés directement par l’équipe Hair&amp;Cuts 225.
               </p>

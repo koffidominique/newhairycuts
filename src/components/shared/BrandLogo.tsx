@@ -20,12 +20,12 @@ export function BrandLogo({ size = 'md', showText = true, className = '' }: Bran
       <img
         src={BRAND_LOGO_SRC}
         alt="Hair&Cuts 225"
-        className={`${SIZE_CLASSES[size]} object-cover bg-[#262626] ring-1 ring-black/10 dark:ring-white/15 shadow-[0_2px_8px_rgba(0,0,0,0.18)] shrink-0`}
+        className={`${SIZE_CLASSES[size]} object-cover bg-black ring-1 ring-black/10 dark:ring-white/15 shadow-[0_2px_8px_rgba(0,0,0,0.18)] shrink-0`}
       />
       {showText && (
-        <span className="font-extrabold tracking-tight text-[#0A0A0A] dark:text-white whitespace-nowrap leading-none">
-          Hair<span className="text-[#C9A23F]">&amp;</span>Cuts{' '}
-          <span className="text-[#C9A23F]">225</span>
+        <span className="font-extrabold tracking-tight text-black dark:text-white whitespace-nowrap leading-none">
+          Hair<span className="text-black">&amp;</span>Cuts{' '}
+          <span className="text-black">225</span>
         </span>
       )}
     </span>

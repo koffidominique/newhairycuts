@@ -1,4 +1,9 @@
+/**
+ * Compatibilité ascendante : la matrice de permissions est désormais définie
+ * dans `src/domain/permissions.ts` et partagée avec le serveur (RoaDV2 §32).
+ */
 import type { EstablishmentRole, Permission } from '../types/domain';
+import { ROLE_PERMISSION_MAP } from '../domain/permissions';
 
 export const ESTABLISHMENT_ROLE_LABELS: Record<EstablishmentRole, string> = {
   owner: 'Propriétaire',
@@ -9,99 +14,13 @@ export const ESTABLISHMENT_ROLE_LABELS: Record<EstablishmentRole, string> = {
   inventory_manager: 'Stockiste',
 };
 
-const ALL_PERMISSIONS: Permission[] = [
-  'dashboard.view',
-  'establishment.view',
-  'establishment.update',
-  'bookings.view',
-  'bookings.create',
-  'bookings.update',
-  'bookings.cancel',
-  'sales.view',
-  'sales.create',
-  'sales.validate',
-  'sales.refund',
-  'sales.discount',
-  'cash.view',
-  'cash.open',
-  'cash.close',
-  'services.view',
-  'services.create',
-  'services.update',
-  'services.delete',
-  'customers.view',
-  'customers.create',
-  'customers.update',
-  'staff.view',
-  'staff.create',
-  'staff.update',
-  'staff.suspend',
-  'inventory.view',
-  'inventory.update',
-  'finance.view',
-  'finance.expenses.manage',
-  'finance.reports.view',
-  'subscriptions.view',
-  'subscriptions.manage',
-  'marketplace.manage',
-];
-
 export const ROLE_PERMISSION_MATRIX: Record<EstablishmentRole, Permission[]> = {
-  owner: ALL_PERMISSIONS,
-  manager: ALL_PERMISSIONS.filter((p) => p !== 'subscriptions.manage'),
-  supervisor: [
-    'dashboard.view',
-    'establishment.view',
-    'bookings.view',
-    'bookings.create',
-    'bookings.update',
-    'bookings.cancel',
-    'sales.view',
-    'sales.create',
-    'sales.validate',
-    'sales.discount',
-    'cash.view',
-    'cash.open',
-    'cash.close',
-    'services.view',
-    'customers.view',
-    'customers.create',
-    'customers.update',
-    'staff.view',
-    'inventory.view',
-    'inventory.update',
-    'finance.view',
-  ],
-  cashier: [
-    'dashboard.view',
-    'bookings.view',
-    'bookings.create',
-    'bookings.update',
-    'sales.view',
-    'sales.create',
-    'sales.validate',
-    'cash.view',
-    'cash.open',
-    'cash.close',
-    'services.view',
-    'customers.view',
-    'customers.create',
-    'inventory.view',
-  ],
-  stylist: [
-    'dashboard.view',
-    'bookings.view',
-    'services.view',
-    'customers.view',
-    'sales.create',
-  ],
-  inventory_manager: [
-    'dashboard.view',
-    'inventory.view',
-    'inventory.update',
-    'marketplace.manage',
-    'services.view',
-  ],
+  owner: ROLE_PERMISSION_MAP.owner,
+  manager: ROLE_PERMISSION_MAP.manager,
+  supervisor: ROLE_PERMISSION_MAP.supervisor,
+  cashier: ROLE_PERMISSION_MAP.cashier,
+  stylist: ROLE_PERMISSION_MAP.stylist,
+  inventory_manager: ROLE_PERMISSION_MAP.inventory_manager,
 };
 
 export function hasPermission(role: EstablishmentRole, permission: Permission): boolean {

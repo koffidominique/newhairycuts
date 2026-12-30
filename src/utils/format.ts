@@ -99,3 +99,16 @@ export function exportRowsToCsv(filename: string, headers: string[], rows: (stri
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+/** Heure « HH:mm » au fuseau du salon (Africa/Abidjan). */
+export function formatTimeFr(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'Africa/Abidjan',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+}

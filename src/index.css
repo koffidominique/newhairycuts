@@ -6,22 +6,22 @@
   --font-sans: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-vercel-blue: #0070f3;
-  --color-vercel-blue-hover: #005dc7;
-  --color-vercel-cyan: #3291ff;
-  --color-vercel-black: #0a0a0a;
-  --color-vercel-canvas: #fafafa;
+  --color-vercel-blue: #000000;
+  --color-vercel-blue-hover: #000000;
+  --color-vercel-cyan: #000000;
+  --color-vercel-black: #000000;
+  --color-vercel-canvas: #ffffff;
 }
 
 :root {
-  --hc-canvas: #fafafa;
+  --hc-canvas: #ffffff;
   --hc-surface: #ffffff;
-  --hc-subtle: #f4f4f5;
-  --hc-ink: #0a0a0a;
-  --hc-muted: #52525b;
-  --hc-border: #d4d4d8;
-  --hc-border-strong: #a1a1aa;
-  --hc-accent: #0070f3;
+  --hc-subtle: #ffffff;
+  --hc-ink: #000000;
+  --hc-muted: #000000;
+  --hc-border: #000000;
+  --hc-border-strong: #000000;
+  --hc-accent: #000000;
   --hc-shadow-card: 0 1px 0 rgba(0, 0, 0, 0.08), 0 6px 16px -4px rgba(0, 0, 0, 0.12), 0 16px 32px -12px rgba(0, 0, 0, 0.16);
   --hc-shadow-card-hover: 0 2px 0 rgba(0, 0, 0, 0.1), 0 12px 26px -6px rgba(0, 0, 0, 0.18), 0 26px 52px -14px rgba(0, 0, 0, 0.22);
   --hc-shadow-btn: 0 1px 0 rgba(0, 0, 0, 0.18), 0 4px 12px -2px rgba(0, 0, 0, 0.22);
@@ -30,13 +30,13 @@
 
 .dark {
   --hc-canvas: #000000;
-  --hc-surface: #0a0a0a;
-  --hc-subtle: #141414;
-  --hc-ink: #fafafa;
-  --hc-muted: #a1a1aa;
-  --hc-border: #2e2e32;
-  --hc-border-strong: #52525b;
-  --hc-accent: #3291ff;
+  --hc-surface: #000000;
+  --hc-subtle: #000000;
+  --hc-ink: #ffffff;
+  --hc-muted: #ffffff;
+  --hc-border: #ffffff;
+  --hc-border-strong: #ffffff;
+  --hc-accent: #ffffff;
   --hc-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 8px 20px -4px rgba(0, 0, 0, 0.85), 0 18px 40px -10px rgba(0, 0, 0, 0.9);
   --hc-shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 14px 30px -6px rgba(0, 0, 0, 0.92), 0 28px 56px -12px rgba(0, 112, 243, 0.22);
   --hc-shadow-btn: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 18px -2px rgba(0, 0, 0, 0.8);
