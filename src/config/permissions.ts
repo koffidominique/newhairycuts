@@ -118,6 +118,7 @@ export const SALON_SECTION_PERMISSIONS: Record<SalonNavSection, Permission | nul
   boutique: 'marketplace.manage',
   chat: null,
   onboarding: 'establishment.update',
+  gallery: 'services.update',
   settings: 'subscriptions.view',
 };
 

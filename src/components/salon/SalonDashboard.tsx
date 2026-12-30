@@ -30,6 +30,7 @@ import {
   Trash2,
   CheckCircle2,
   Pencil,
+  Images,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -129,9 +130,11 @@ import {
 } from '../../domain/entitlements';
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
 import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
+import { computeForecast } from '../../domain/forecast';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
+import { SalonGalleryPanel } from './SalonGalleryPanel';
 import { SalonOnboardingWizard } from './SalonOnboardingWizard';
 import { BrandLogo } from '../shared/BrandLogo';
 
@@ -163,6 +166,7 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'queue', label: "File d'attente", icon: ListOrdered },
   { id: 'tasks', label: 'Tâches & PowerUps', icon: ListChecks },
   { id: 'services', label: 'Prestations', icon: Scissors },
+  { id: 'gallery', label: 'Galerie vitrine', icon: Images },
   { id: 'customers', label: 'Clients', icon: Users },
   { id: 'team', label: 'Équipe', icon: UserCheck },
   { id: 'inventory', label: 'Stocks', icon: Package },
@@ -186,6 +190,7 @@ const SALON_SECTION_FEATURES: Partial<Record<SalonNavSection, FeatureKey>> = {
   calendar: 'booking',
   queue: 'queue',
   services: 'services.management',
+  gallery: 'showcase.gallery',
   customers: 'customers.management',
   team: 'team.basic',
   inventory: 'inventory.basic',
@@ -497,6 +502,10 @@ export function SalonDashboard({
     () => computeOperatorPerformance(db, establishment.id),
     [db, establishment.id]
   );
+
+  // Prévision d'activité de l'établissement (rapports avancés) : projection
+  // des encaissements 7/30 jours selon la saisonnalité observée.
+  const forecast = useMemo(() => computeForecast(db, establishment.id), [db, establishment.id]);
 
   // Settings personalization form synced with active establishment
   const [setName, setSetName] = useState(establishment.name);
@@ -1156,6 +1165,60 @@ export function SalonDashboard({
                   </ElevatedCard>
                 )}
 
+                {/* Prévision d'activité (rapports avancés) — masquée hors plan, comme le pilotage réseau */}
+                {entitlements.features.includes('reports.advanced') && (
+                  <ElevatedCard interactive={false} className="p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold">Prévision d'activité — {establishment.name}</h3>
+                      <p className="text-xs font-mono tabular-nums text-ink">
+                        Tendance 28 j{' '}
+                        {forecast.trendPercent === null
+                          ? '—'
+                          : `${forecast.trendPercent > 0 ? '+' : ''}${forecast.trendPercent} %`}
+                      </p>
+                    </div>
+                    {forecast.last28DaysCollectedXof > 0 ? (
+                      <>
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div className="rounded-xl bg-surface px-4 py-3">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Encaissé · 28 j</p>
+                            <p className="mt-1 font-mono font-bold tabular-nums">{formatXof(forecast.last28DaysCollectedXof)}</p>
+                          </div>
+                          <div className="rounded-xl bg-surface px-4 py-3">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Prévision · 7 j</p>
+                            <p className="mt-1 font-mono font-bold tabular-nums">{formatXof(forecast.next7DaysForecastXof)}</p>
+                          </div>
+                          <div className="rounded-xl bg-surface px-4 py-3">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Prévision · 30 j</p>
+                            <p className="mt-1 font-mono font-bold tabular-nums">{formatXof(forecast.next30DaysForecastXof)}</p>
+                          </div>
+                          <div className="rounded-xl bg-surface px-4 py-3">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">RDV à venir · 14 j</p>
+                            <p className="mt-1 font-mono font-bold tabular-nums">
+                              {forecast.upcomingBookingsCount} · {formatXof(forecast.upcomingBookingsValueXof)}
+                            </p>
+                          </div>
+                        </div>
+                        {forecast.quietWeekdays.length > 0 && (
+                          <p className="text-xs text-ink">
+                            Jours creux détectés : <strong>{forecast.quietWeekdays.join(', ')}</strong> — une
+                            promotion ciblée sur ces journées peut lisser l'activité et remplir les fauteuils.
+                          </p>
+                        )}
+                        <p className="text-[11px] text-muted">
+                          Estimation basée sur les encaissements des 56 derniers jours (saisonnalité par jour de
+                          semaine) : indicative, elle ne garantit pas les résultats futurs.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-ink">
+                        Pas encore assez d'historique de ventes pour établir une prévision fiable — elle
+                        apparaîtra après quelques jours d'activité.
+                      </p>
+                    )}
+                  </ElevatedCard>
+                )}
+
                 {/* Period filter & CSV report export */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SegmentedControl
@@ -1581,6 +1644,20 @@ export function SalonDashboard({
                   </ElevatedCard>
                 </FeatureGate>
               </div>
+            )}
+
+            {section === 'gallery' && (
+              <SalonGalleryPanel
+                organizationId={organization?.id ?? establishment.organizationId}
+                establishment={establishment}
+                userToken={userToken ?? null}
+                entitlements={entitlements}
+                operatorRole={activeOperator.role}
+                plans={db.plans}
+                staff={db.staff}
+                onUpgrade={() => setSection('settings')}
+                onNotify={onNotify}
+              />
             )}
 
             {section === 'inventory' && (

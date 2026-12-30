@@ -17,6 +17,9 @@ import type {
   StaffMember,
   VendorSubOrder,
 } from '../types/domain';
+import type { GalleryItem } from '../domain/gallery';
+
+export type GalleryItemDto = GalleryItem;
 
 export type StaffDto = Omit<StaffMember, 'pinHash'>;
 
@@ -143,7 +146,7 @@ async function apiGet<T>(path: string, token?: string | null): Promise<T> {
   return data as T;
 }
 
-async function apiSend<T>(method: 'POST' | 'PATCH', path: string, token: string, body: unknown): Promise<T> {
+async function apiSend<T>(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, token: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     headers: {
@@ -1417,6 +1420,78 @@ export async function createPublicQueueTicketViaApi(
     token,
     input
   );
+}
+
+// --- Galerie vitrine du salon -------------------------------------------------
+
+export interface GalleryMutationInput {
+  title?: string;
+  category?: string;
+  description?: string;
+  imageUrl?: string;
+  stylistId?: string | null;
+  stylistName?: string;
+  featured?: boolean;
+  active?: boolean;
+  sortOrder?: number;
+}
+
+export async function fetchGalleryItems(
+  token: string,
+  organizationId: string,
+  establishmentId: string
+): Promise<{ items: GalleryItemDto[]; limit: number | null; activeCount: number }> {
+  return apiGet(
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/establishments/${encodeURIComponent(establishmentId)}/gallery`,
+    token
+  );
+}
+
+export async function createGalleryItem(
+  token: string,
+  organizationId: string,
+  establishmentId: string,
+  input: Required<Pick<GalleryMutationInput, 'title' | 'category' | 'imageUrl'>> & GalleryMutationInput
+): Promise<{ item: GalleryItemDto }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/establishments/${encodeURIComponent(establishmentId)}/gallery`,
+    token,
+    input
+  );
+}
+
+export async function updateGalleryItem(
+  token: string,
+  organizationId: string,
+  establishmentId: string,
+  itemId: string,
+  input: GalleryMutationInput
+): Promise<{ item: GalleryItemDto }> {
+  return apiSend(
+    'PUT',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/establishments/${encodeURIComponent(establishmentId)}/gallery/${encodeURIComponent(itemId)}`,
+    token,
+    input
+  );
+}
+
+export async function deleteGalleryItem(
+  token: string,
+  organizationId: string,
+  establishmentId: string,
+  itemId: string
+): Promise<{ id: string }> {
+  return apiSend(
+    'DELETE',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/establishments/${encodeURIComponent(establishmentId)}/gallery/${encodeURIComponent(itemId)}`,
+    token,
+    {}
+  );
+}
+
+export async function fetchPublicGallery(establishmentId: string): Promise<{ items: GalleryItemDto[] }> {
+  return apiGet(`/api/v1/public/establishments/${encodeURIComponent(establishmentId)}/gallery`, '');
 }
 
 export async function fetchPublicQueueBoard(establishmentId: string): Promise<PublicQueueBoardDto> {

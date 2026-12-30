@@ -36,6 +36,11 @@ import {
   type QueueStatsDto,
   type QueueTicketDto,
 } from '../../services/tenantApiClient';
+import {
+  getCustomerTier,
+  resolveQueueCustomerTier,
+  type CustomerTier,
+} from '../../domain/queueInsights';
 
 export interface SalonQueueViewProps {
   db: HairyCutDatabase;
@@ -77,6 +82,22 @@ function minutesUntil(iso: string | null, now: number): number | null {
 }
 
 export function SalonQueueView({ db, establishment, authToken, onNotify, onServerSynced }: SalonQueueViewProps) {
+  const establishmentCustomers = useMemo(
+    () => db.customers.filter((c) => c.establishmentId === establishment.id),
+    [db.customers, establishment.id]
+  );
+
+  /** Niveau de fidélité de la cliente d'un ticket (accueil VIP à la réception). */
+  function tierForTicket(t: QueueTicketDto): CustomerTier | null {
+    if (t.customerUserId) {
+      const byId = establishmentCustomers.find((c) => c.id === t.customerUserId);
+      if (byId) return getCustomerTier(byId);
+    }
+    return resolveQueueCustomerTier(establishmentCustomers, {
+      phone: t.customerPhone,
+      fullName: t.customerName,
+    })?.tier ?? null;
+  }
   const [tickets, setTickets] = useState<QueueTicketDto[]>([]);
   const [stats, setStats] = useState<QueueStatsDto | null>(null);
   const [settings, setSettings] = useState<QueueSettingsDto | null>(null);
@@ -558,6 +579,14 @@ export function SalonQueueView({ db, establishment, authToken, onNotify, onServe
                           VIP
                         </span>
                       )}
+                      {(() => {
+                        const tier = tierForTicket(t);
+                        return tier === 'VIP' || tier === 'Fidèle' ? (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-surface-2 text-ink">
+                            {tier === 'VIP' ? 'Cliente VIP' : 'Fidèle'}
+                          </span>
+                        ) : null;
+                      })()}
                       {t.kind === 'booking' && (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-surface text-ink">
                           RDV {t.bookingStartAt ? formatTimeFr(t.bookingStartAt) : ''}

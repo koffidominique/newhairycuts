@@ -39,6 +39,8 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   'permissions.custom': 'Accès personnalisés du Gérant',
   'audit.advanced': 'Journal d’audit avancé',
   'support.priority': 'Support prioritaire',
+  'showcase.gallery': 'Galerie vitrine du salon (réalisations)',
+  'showcase.featured': 'Réalisations « à la une » dans la galerie vitrine',
 };
 
 export const ALL_FEATURE_KEYS = Object.keys(FEATURE_LABELS) as FeatureKey[];
@@ -94,6 +96,7 @@ const PRO_FEATURES: FeatureKey[] = [
   'customer.loyalty',
   'exports',
   'multi.establishment',
+  'showcase.gallery',
 ];
 
 export const PLAN_CATALOG: PlanCatalogEntry[] = [
@@ -165,6 +168,7 @@ export const PLAN_CATALOG: PlanCatalogEntry[] = [
       'marketing.campaigns',
       'audit.advanced',
       'support.priority',
+      'showcase.featured',
     ],
   },
 ];

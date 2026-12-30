@@ -441,7 +441,9 @@ export type FeatureKey =
   | 'network.analytics'
   | 'permissions.custom'
   | 'audit.advanced'
-  | 'support.priority';
+  | 'support.priority'
+  | 'showcase.gallery'
+  | 'showcase.featured';
 
 export interface SubscriptionPlan {
   id: SubscriptionPlanId;
@@ -743,6 +745,7 @@ export type SalonNavSection =
   | 'queue'
   | 'tasks'
   | 'onboarding'
+  | 'gallery'
   | 'settings';
 export type AdminNavSection =
   | 'overview'

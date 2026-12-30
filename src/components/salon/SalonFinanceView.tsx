@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, Lock, Plus, Wallet } from 'lucide-react';
 import type { Establishment, EstablishmentRole, HairyCutDatabase, PaymentMethod } from '../../types/domain';
 import { getOrganizationEntitlements } from '../../domain/entitlements';
+import { computePayrollSummary, listCommissionPeriods } from '../../domain/payroll';
 import { FeatureGate } from '../entitlements/Gates';
 import { exportRowsToCsv, formatDateTimeFr, formatXof, todayIsoDate } from '../../utils/format';
 import {
@@ -42,6 +43,8 @@ export function SalonFinanceView({
 }) {
   const [financeBusy, setFinanceBusy] = useState(false);
   const [subTab, setSubTab] = useState<'closing' | 'expenses' | 'commissions'>('closing');
+  const [payrollPeriod, setPayrollPeriod] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [payrollChargesRate, setPayrollChargesRate] = useState('0');
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [expCategory, setExpCategory] = useState('Consommables');
   const [expLabel, setExpLabel] = useState('');
@@ -114,6 +117,15 @@ export function SalonFinanceView({
 
   const expenses = db.expenses.filter((e) => e.establishmentId === establishment.id);
   const commissions = db.commissions.filter((c) => c.establishmentId === establishment.id);
+
+  const commissionPeriods = useMemo(() => listCommissionPeriods(db, establishment.id), [db, establishment.id]);
+  const effectivePayrollPeriod = commissionPeriods.includes(payrollPeriod)
+    ? payrollPeriod
+    : commissionPeriods[0] ?? payrollPeriod;
+  const payrollSummary = useMemo(
+    () => computePayrollSummary(db, establishment.id, effectivePayrollPeriod, Number(payrollChargesRate) || 0),
+    [db, establishment.id, effectivePayrollPeriod, payrollChargesRate]
+  );
   const closings = db.cashClosings.filter((c) => c.establishmentId === establishment.id);
 
   async function handleOpenCash() {
@@ -447,6 +459,151 @@ export function SalonFinanceView({
           </div>
         </ElevatedCard>
       )}
+
+      {/* Bulletin de paie des coiffeurs (fonctionnalité commissions) */}
+      <FeatureGate
+        feature="commissions"
+        entitlements={getOrganizationEntitlements(db, establishment.organizationId)}
+        role={operatorRole}
+        plans={db.plans}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold">Bulletin de paie — commissions des coiffeurs</h3>
+              <p className="text-xs text-ink mt-1 max-w-xl">
+                Synthèse mensuelle par collaborateur : chiffre d'affaires généré, commissions dues
+                (prestations + produits) et coût total provisionné avec vos charges patronales estimées.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label className={LABEL_CLASS} htmlFor="payroll-period">Mois</label>
+                <select
+                  id="payroll-period"
+                  className={INPUT_CLASS}
+                  value={effectivePayrollPeriod}
+                  onChange={(e) => setPayrollPeriod(e.target.value)}
+                >
+                  {commissionPeriods.length === 0 && <option value={payrollPeriod}>{payrollPeriod}</option>}
+                  {commissionPeriods.map((period) => (
+                    <option key={period} value={period}>{period}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLASS} htmlFor="payroll-charges">Charges patronales estimées (%)</label>
+                <input
+                  id="payroll-charges"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="1"
+                  className={INPUT_CLASS}
+                  value={payrollChargesRate}
+                  onChange={(e) => setPayrollChargesRate(e.target.value)}
+                />
+              </div>
+              <MotionButton
+                variant="secondary"
+                size="sm"
+                disabled={payrollSummary.rows.length === 0}
+                onClick={() => {
+                  exportRowsToCsv(
+                    `hairycut-paie-${establishment.slug}-${effectivePayrollPeriod}.csv`,
+                    ['Coiffeur', 'Prestations (nb)', 'CA prestations XOF', 'Comm. prestations XOF', 'Produits (nb)', 'CA produits XOF', 'Comm. produits XOF', 'Brut dû XOF', 'Charges estimées XOF', 'Coût total XOF'],
+                    [
+                      ...payrollSummary.rows.map((r) => [
+                        r.fullName,
+                        r.serviceTransactions,
+                        r.serviceBaseXof,
+                        r.serviceCommissionXof,
+                        r.productTransactions,
+                        r.productBaseXof,
+                        r.productCommissionXof,
+                        r.grossCommissionXof,
+                        r.estimatedChargesXof,
+                        r.totalCostXof,
+                      ]),
+                      [
+                        'TOTAL',
+                        payrollSummary.totals.serviceTransactions,
+                        payrollSummary.totals.serviceBaseXof,
+                        payrollSummary.totals.serviceCommissionXof,
+                        payrollSummary.totals.productTransactions,
+                        payrollSummary.totals.productBaseXof,
+                        payrollSummary.totals.productCommissionXof,
+                        payrollSummary.totals.grossCommissionXof,
+                        payrollSummary.totals.estimatedChargesXof,
+                        payrollSummary.totals.totalCostXof,
+                      ],
+                    ]
+                  );
+                  onNotify('Bulletin de paie exporté en CSV.', 'success');
+                }}
+              >
+                <Download className="w-3.5 h-3.5" /> Bulletin CSV
+              </MotionButton>
+            </div>
+          </div>
+          {payrollSummary.rows.length === 0 ? (
+            <ElevatedCard interactive={false} className="p-4">
+              <p className="text-xs text-ink">Aucune commission sur cette période.</p>
+            </ElevatedCard>
+          ) : (
+            <ElevatedCard interactive={false} className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[900px] text-sm">
+                  <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
+                    <tr>
+                      <th className="px-5 py-3 font-semibold">Coiffeur</th>
+                      <th className="px-5 py-3 font-semibold text-right">Prestations · CA → comm.</th>
+                      <th className="px-5 py-3 font-semibold text-right">Produits · CA → comm.</th>
+                      <th className="px-5 py-3 font-semibold text-right">Brut dû</th>
+                      <th className="px-5 py-3 font-semibold text-right">Charges estimées</th>
+                      <th className="px-5 py-3 font-semibold text-right">Coût total salon</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {payrollSummary.rows.map((row) => (
+                      <tr key={row.stylistId} className="hover:bg-surface-2">
+                        <td className="px-5 py-3 font-medium">{row.fullName}</td>
+                        <td className="px-5 py-3 font-mono tabular-nums text-right text-xs">
+                          {row.serviceTransactions} · {formatXof(row.serviceBaseXof)} → {formatXof(row.serviceCommissionXof)}
+                        </td>
+                        <td className="px-5 py-3 font-mono tabular-nums text-right text-xs">
+                          {row.productTransactions} · {formatXof(row.productBaseXof)} → {formatXof(row.productCommissionXof)}
+                        </td>
+                        <td className="px-5 py-3 font-mono tabular-nums text-right font-bold">{formatXof(row.grossCommissionXof)}</td>
+                        <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(row.estimatedChargesXof)}</td>
+                        <td className="px-5 py-3 font-mono tabular-nums text-right font-bold">{formatXof(row.totalCostXof)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-line font-bold">
+                      <td className="px-5 py-3">Total établissement</td>
+                      <td className="px-5 py-3 font-mono tabular-nums text-right text-xs">
+                        {payrollSummary.totals.serviceTransactions} · {formatXof(payrollSummary.totals.serviceBaseXof)} → {formatXof(payrollSummary.totals.serviceCommissionXof)}
+                      </td>
+                      <td className="px-5 py-3 font-mono tabular-nums text-right text-xs">
+                        {payrollSummary.totals.productTransactions} · {formatXof(payrollSummary.totals.productBaseXof)} → {formatXof(payrollSummary.totals.productCommissionXof)}
+                      </td>
+                      <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(payrollSummary.totals.grossCommissionXof)}</td>
+                      <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(payrollSummary.totals.estimatedChargesXof)}</td>
+                      <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(payrollSummary.totals.totalCostXof)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <p className="px-5 py-3 text-[11px] text-muted border-t border-line">
+                Commissions aux taux figés à la vente. Les charges sont estimées au taux saisi (simulation) :
+                le coût total = brut dû + charges provisionnées par le salon.
+              </p>
+            </ElevatedCard>
+          )}
+        </div>
+      </FeatureGate>
 
       {/* Rapports avancés (plan Pro+) — synthèse multi-mois calculée localement */}
       <FeatureGate
