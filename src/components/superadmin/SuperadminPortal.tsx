@@ -452,11 +452,11 @@ export function SuperadminPortal({
   );
 
   return (
-    <div className="min-h-screen flex bg-white dark:bg-black text-black dark:text-white">
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-white dark:bg-black border-r-[1.5px] border-black dark:border-white">
-        <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-black dark:border-white">
+    <div className="min-h-screen flex bg-surface text-ink">
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-surface border-r-[1.5px] border-line">
+        <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-line">
           <BrandLogo size="sm" />
-          <span className="text-[10px] font-mono font-semibold text-black">ADMIN</span>
+          <span className="text-[10px] font-mono font-semibold text-ink">ADMIN</span>
         </div>
         <nav className="flex-1 overflow-y-auto p-3 space-y-1">
           {ADMIN_NAV.map((item) => {
@@ -469,14 +469,14 @@ export function SuperadminPortal({
                 onClick={() => setSection(item.id)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer transition-colors ${
                   active
-                    ? 'bg-black text-white dark:bg-white dark:text-black'
-                    : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                    ? 'bg-primary text-on-primary'
+                    : 'text-ink hover:bg-surface-2'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
                 {item.id === 'applications' && pendingApplicationsCount > 0 && (
-                  <span className="ml-auto min-w-5 px-1 py-0.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-[10px] font-bold text-center tabular-nums">
+                  <span className="ml-auto min-w-5 px-1 py-0.5 rounded-full bg-gold text-night text-[10px] font-bold text-center tabular-nums">
                     {pendingApplicationsCount}
                   </span>
                 )}
@@ -484,7 +484,7 @@ export function SuperadminPortal({
             );
           })}
         </nav>
-        <div className="p-3 border-t border-black dark:border-white flex gap-2">
+        <div className="p-3 border-t border-line flex gap-2">
           <MotionButton variant="secondary" size="sm" className="flex-1" onClick={() => onNavigateUniverse('public')}>
             <ArrowLeft className="w-3.5 h-3.5" />
             Site
@@ -496,9 +496,9 @@ export function SuperadminPortal({
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-6 bg-white/95 dark:bg-black/95 backdrop-blur border-b-[1.5px] border-black dark:border-white flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 px-6 bg-surface/95 backdrop-blur border-b-[1.5px] border-line flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-[11px] text-black">
+            <p className="text-[11px] text-ink">
               Superadmin / Webmaster{adminEmail ? ` · ${adminEmail}` : ''}
             </p>
             <h1 className="text-lg font-bold truncate">
@@ -512,7 +512,7 @@ export function SuperadminPortal({
                 Déconnexion
               </MotionButton>
             )}
-            <MotionButton variant="secondary" size="sm" onClick={onToggleTheme}>
+            <MotionButton variant="secondary" size="sm" aria-label="Changer de thème" onClick={onToggleTheme}>
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </MotionButton>
             <MotionButton variant="secondary" size="sm" className="lg:hidden" onClick={() => onNavigateUniverse('public')}>
@@ -522,7 +522,7 @@ export function SuperadminPortal({
         </header>
 
         {/* Mobile Nav strip */}
-        <div className="lg:hidden flex items-center gap-2 overflow-x-auto px-4 py-2 bg-white dark:bg-black border-b border-black dark:border-white">
+        <div className="lg:hidden flex items-center gap-2 overflow-x-auto px-4 py-2 bg-surface border-b border-line">
           {ADMIN_NAV.map((item) => (
             <button
               key={item.id}
@@ -530,13 +530,13 @@ export function SuperadminPortal({
               onClick={() => setSection(item.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
                 section === item.id
-                  ? 'bg-black text-white dark:bg-white dark:text-black'
-                  : 'text-black dark:text-white'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-ink'
               }`}
             >
               {item.label}
               {item.id === 'applications' && pendingApplicationsCount > 0 && (
-                <span className="min-w-4 px-1 py-px rounded-full bg-black text-white dark:bg-white dark:text-black text-[10px] font-bold text-center tabular-nums">
+                <span className="min-w-4 px-1 py-px rounded-full bg-gold text-night text-[10px] font-bold text-center tabular-nums">
                   {pendingApplicationsCount}
                 </span>
               )}
@@ -550,24 +550,24 @@ export function SuperadminPortal({
               <div className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-black dark:text-white">Organisations actives</p>
+                    <p className="text-xs text-ink">Organisations actives</p>
                     <p className="mt-2 text-3xl font-extrabold font-mono tabular-nums">{activeOrgs}</p>
-                    <p className="mt-1 text-xs text-black">{db.establishments.length} établissements</p>
+                    <p className="mt-1 text-xs text-ink">{db.establishments.length} établissements</p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-black dark:text-white">Revenus mensuels abonnements</p>
+                    <p className="text-xs text-ink">Revenus mensuels abonnements</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">{formatXof(subscriptionMrr)}</p>
-                    <p className="mt-1 text-xs text-black">{pendingPayments} paiement(s) à valider</p>
+                    <p className="mt-1 text-xs text-ink">{pendingPayments} paiement(s) à valider</p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-black dark:text-white">Commissions marketplace</p>
+                    <p className="text-xs text-ink">Commissions marketplace</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">{formatXof(platformCommissions)}</p>
-                    <p className="mt-1 text-xs text-black">Taux global : {db.platformSettings.marketplaceCommissionRate}%</p>
+                    <p className="mt-1 text-xs text-ink">Taux global : {db.platformSettings.marketplaceCommissionRate}%</p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('marketplace')}>
-                    <p className="text-xs text-black dark:text-white">Produits en modération</p>
+                    <p className="text-xs text-ink">Produits en modération</p>
                     <p className="mt-2 text-3xl font-extrabold font-mono tabular-nums">{pendingProducts}</p>
-                    <p className="mt-1 text-xs text-black">Examiner →</p>
+                    <p className="mt-1 text-xs text-ink">Examiner →</p>
                   </ElevatedCard>
                 </div>
 
@@ -575,12 +575,12 @@ export function SuperadminPortal({
                   <h2 className="text-base font-bold mb-4">Activité globale récente (Audit)</h2>
                   <div className="space-y-2.5">
                     {db.auditLogs.slice(0, 6).map((a) => (
-                      <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 border-b border-black dark:border-white last:border-0 text-sm">
+                      <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 border-b border-line last:border-0 text-sm">
                         <div>
-                          <span className="font-mono text-xs font-semibold text-black mr-2">{a.action}</span>
+                          <span className="font-mono text-xs font-semibold text-ink mr-2">{a.action}</span>
                           <span>{a.details}</span>
                         </div>
-                        <span className="text-xs text-black whitespace-nowrap">
+                        <span className="text-xs text-ink whitespace-nowrap">
                           {a.actorName} · {formatDateTimeFr(a.createdAt)}
                         </span>
                       </div>
@@ -611,10 +611,10 @@ export function SuperadminPortal({
                     <ElevatedCard key={org.id} className="p-5 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
-                          <p className="text-xs text-black dark:text-white">
+                          <p className="text-xs text-ink">
                             Plan : <strong>{org.subscriptionPlanId}</strong> · Abonnement : {org.subscriptionStatus}
                             {daysLeft !== null && (
-                              <span className={daysLeft <= 7 ? ' text-black font-semibold' : ''}>
+                              <span className={daysLeft <= 7 ? ' text-ink font-semibold' : ''}>
                                 {' '}· Échéance {renewDate} ({daysLeft >= 0 ? `J-${daysLeft}` : 'Expiré'})
                               </span>
                             )}
@@ -634,17 +634,17 @@ export function SuperadminPortal({
                         </MotionButton>
                       </div>
 
-                      <div className="space-y-2 pt-3 border-t border-black dark:border-white">
+                      <div className="space-y-2 pt-3 border-t border-line">
                         {orgEsts.map((est) => (
                           <div
                             key={est.id}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-black text-xs"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface text-xs"
                           >
                             <div>
-                              <span className="font-semibold text-sm text-black dark:text-white">{est.name}</span>
-                              <span className="ml-2 text-black">
+                              <span className="font-semibold text-sm text-ink">{est.name}</span>
+                              <span className="ml-2 text-ink">
                                 {est.commune} · {est.seatCount} chaises ·{' '}
-                                <strong className={est.isPublished ? 'text-black' : 'text-black'}>
+                                <strong className={est.isPublished ? 'text-ink' : 'text-ink'}>
                                   {est.isPublished ? 'Validé & publié' : 'En attente de validation'}
                                 </strong>
                               </span>
@@ -678,8 +678,8 @@ export function SuperadminPortal({
             {section === 'users' && (
               <ElevatedCard interactive={false} className="overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+                  <table className="w-full min-w-[640px] text-sm">
+                    <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                       <tr>
                         <th className="px-5 py-3 font-semibold">Utilisateur</th>
                         <th className="px-5 py-3 font-semibold">Email</th>
@@ -687,13 +687,13 @@ export function SuperadminPortal({
                         <th className="px-5 py-3 font-semibold">Statut</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-black dark:divide-white">
+                    <tbody className="divide-y divide-line">
                       {db.users.map((u) => (
                         <tr key={u.id}>
                           <td className="px-5 py-3 font-semibold">{u.fullName}</td>
                           <td className="px-5 py-3 text-xs font-mono">{u.email}</td>
                           <td className="px-5 py-3 text-xs">{u.globalRole}</td>
-                          <td className="px-5 py-3 text-xs font-semibold text-black">{u.status}</td>
+                          <td className="px-5 py-3 text-xs font-semibold text-ink">{u.status}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -708,9 +708,9 @@ export function SuperadminPortal({
                   <ElevatedCard key={p.id} interactive={false} className="p-6 space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-lg font-bold">{p.name}</h3>
-                      <span className="font-mono text-xs text-black">{p.id}</span>
+                      <span className="font-mono text-xs text-ink">{p.id}</span>
                     </div>
-                    <p className="text-xs text-black dark:text-white">{p.description}</p>
+                    <p className="text-xs text-ink">{p.description}</p>
                     <div className="grid grid-cols-3 gap-3 pt-2">
                       <div>
                         <label className={LABEL_CLASS}>Prix/mois</label>
@@ -757,7 +757,7 @@ export function SuperadminPortal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold">Factures d’abonnement & relances d’impayés</h3>
-                      <p className="text-xs text-black">
+                      <p className="text-xs text-ink">
                         Le balayage contrôle chaque échéance (J-3, grâce, dernière relance, suspension automatique) et notifie les salons en in-app + SMS.
                       </p>
                     </div>
@@ -766,7 +766,7 @@ export function SuperadminPortal({
                     </MotionButton>
                   </div>
                   {adminInvoices.length === 0 ? (
-                    <p className="text-xs text-black">Aucune facture pour le moment.</p>
+                    <p className="text-xs text-ink">Aucune facture pour le moment.</p>
                   ) : (
                     <div className="space-y-2">
                       {adminInvoices.slice(0, 15).map((inv) => (
@@ -789,12 +789,12 @@ export function SuperadminPortal({
                 <div className="space-y-4">
                   <h3 className="text-sm font-bold">Demandes de paiement d’abonnement</h3>
                   {db.paymentRequests.length === 0 && (
-                    <p className="text-xs text-black">Aucune demande de paiement pour le moment.</p>
+                    <p className="text-xs text-ink">Aucune demande de paiement pour le moment.</p>
                   )}
                   {db.paymentRequests.map((req) => (
                     <ElevatedCard key={req.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <p className="text-xs text-black dark:text-white">
+                        <p className="text-xs text-ink">
                           {req.provider} · Réf : <span className="font-mono font-semibold">{req.paymentReference}</span> · {req.status}
                         </p>
                         <h3 className="mt-1 font-bold">{req.organizationName} → Plan {req.requestedPlanId}</h3>
@@ -829,7 +829,7 @@ export function SuperadminPortal({
                 <div className="space-y-4">
                   <div>
                     <h3 className="text-sm font-bold">Rapprochement des règlements vendeur</h3>
-                    <p className="text-xs text-black">
+                    <p className="text-xs text-ink">
                       Constatez les versements du net vendeur : chaque versement est journalisé (ledger) et solde progressivement le règlement.
                     </p>
                   </div>
@@ -844,19 +844,19 @@ export function SuperadminPortal({
                       <ElevatedCard key={row.establishmentId} interactive={false} className="p-5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="font-bold text-sm">{row.estName}</p>
-                          <p className="font-mono tabular-nums text-xs text-black dark:text-white">
+                          <p className="font-mono tabular-nums text-xs text-ink">
                             Commandes {formatXof(row.ordersXof)} · Commissions plateforme {formatXof(row.commissionsXof)}
                           </p>
                         </div>
                         {pendingSettlements.length === 0 ? (
-                          <p className="text-xs text-black">Aucun règlement en attente pour ce salon.</p>
+                          <p className="text-xs text-ink">Aucun règlement en attente pour ce salon.</p>
                         ) : (
                           pendingSettlements.map((settlement) => {
                             const remaining = Math.max(0, settlement.netPayableXof - settlement.alreadySettledXof);
                             const refValue = settleRef[settlement.id] ?? '';
                             const amountValue = settleAmount[settlement.id] ?? '';
                             return (
-                              <div key={settlement.id} className="p-4 rounded-xl bg-white dark:bg-black space-y-2.5">
+                              <div key={settlement.id} className="p-4 rounded-xl bg-surface space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="text-sm font-semibold">
                                     {settlement.reference} · {settlement.status}
@@ -928,7 +928,7 @@ export function SuperadminPortal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-lg font-bold">Validation des produits soumis ({pendingProducts} en attente)</h2>
-                      <p className="text-xs text-black dark:text-white">
+                      <p className="text-xs text-ink">
                         Tout produit approuvé apparaît immédiatement dans la boutique publique avec une majoration de +{db.platformSettings.marketplaceCommissionRate}%.
                       </p>
                     </div>
@@ -953,42 +953,42 @@ export function SuperadminPortal({
                             : 'Suspendu';
                         const statusColor =
                           prod.moderationStatus === 'pending'
-                            ? 'text-black'
+                            ? 'text-ink'
                             : prod.moderationStatus === 'approved'
-                            ? 'text-black'
-                            : 'text-black';
+                            ? 'text-ink'
+                            : 'text-ink';
                         return (
                           <ElevatedCard key={prod.id} className="p-5 flex flex-col lg:flex-row gap-5">
-                            <div className="w-full lg:w-36 h-32 rounded-xl overflow-hidden bg-white dark:bg-black shrink-0 border border-black dark:border-white">
+                            <div className="w-full lg:w-36 h-32 rounded-xl overflow-hidden bg-surface shrink-0 border border-line">
                               <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
                             </div>
                             <div className="flex-1 min-w-0 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <span className="text-black dark:text-white">
+                                <span className="text-ink">
                                   <strong>{vendor?.name ?? 'Salon'}</strong> · {vendor?.commune ?? 'Abidjan'} · {prod.category} · Stock {prod.stockQty}
                                 </span>
                                 <span className={`font-semibold ${statusColor}`}>{statusText}</span>
                               </div>
                               <h3 className="text-base font-bold">{prod.name}</h3>
-                              <p className="text-xs text-black dark:text-white leading-relaxed">
+                              <p className="text-xs text-ink leading-relaxed">
                                 {prod.description}
                               </p>
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 text-xs font-mono tabular-nums">
-                                <div className="p-2.5 rounded-lg bg-white dark:bg-black">
-                                  <span className="block text-[10px] font-sans text-black">Prix salon (à reverser)</span>
+                                <div className="p-2.5 rounded-lg bg-surface">
+                                  <span className="block text-[10px] font-sans text-ink">Prix salon (à reverser)</span>
                                   <strong>{formatXof(pricing.vendorPriceXof)}</strong>
                                 </div>
-                                <div className="p-2.5 rounded-lg bg-black/10">
-                                  <span className="block text-[10px] font-sans text-black">Marge webmaster (+{pricing.markupPercent}%)</span>
-                                  <strong className="text-black">{formatXof(pricing.markupXof)}</strong>
+                                <div className="p-2.5 rounded-lg bg-surface-2">
+                                  <span className="block text-[10px] font-sans text-ink">Marge webmaster (+{pricing.markupPercent}%)</span>
+                                  <strong className="text-ink">{formatXof(pricing.markupXof)}</strong>
                                 </div>
-                                <div className="p-2.5 rounded-lg bg-black/10">
-                                  <span className="block text-[10px] font-sans text-black">Prix public boutique</span>
-                                  <strong className="text-black">{formatXof(pricing.publicPriceXof)}</strong>
+                                <div className="p-2.5 rounded-lg bg-surface-2">
+                                  <span className="block text-[10px] font-sans text-ink">Prix public boutique</span>
+                                  <strong className="text-ink">{formatXof(pricing.publicPriceXof)}</strong>
                                 </div>
                               </div>
                               {prod.rejectionReason && (
-                                <p className="text-xs text-black">Motif précédent : {prod.rejectionReason}</p>
+                                <p className="text-xs text-ink">Motif précédent : {prod.rejectionReason}</p>
                               )}
                             </div>
                             <div className="flex flex-col justify-between gap-2 lg:w-56 shrink-0">
@@ -1035,16 +1035,16 @@ export function SuperadminPortal({
                 </div>
 
                 {/* 2. Webmaster Cash-on-Delivery Order Coordination */}
-                <div className="space-y-4 pt-6 border-t border-black dark:border-white">
+                <div className="space-y-4 pt-6 border-t border-line">
                   <div>
                     <h2 className="text-lg font-bold">Commandes Marketplace — Coordination Webmaster ({db.orders.length})</h2>
-                    <p className="text-xs text-black dark:text-white">
+                    <p className="text-xs text-ink">
                       Suivez la livraison et l’encaissement en espèces auprès des clients, puis reversez la part salon.
                     </p>
                   </div>
 
                   {db.orders.length === 0 ? (
-                    <ElevatedCard interactive={false} className="p-6 text-sm text-black">
+                    <ElevatedCard interactive={false} className="p-6 text-sm text-ink">
                       Aucune commande boutique pour le moment.
                     </ElevatedCard>
                   ) : (
@@ -1056,23 +1056,23 @@ export function SuperadminPortal({
                           <ElevatedCard key={order.id} className="p-5 space-y-3">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <div>
-                                <p className="text-xs text-black dark:text-white">
-                                  <span className="font-mono font-bold text-black dark:text-white">{order.reference}</span>
+                                <p className="text-xs text-ink">
+                                  <span className="font-mono font-bold text-ink">{order.reference}</span>
                                   {' · '}
                                   {order.customerName} ({order.customerPhone})
                                   {' · '}
                                   {order.paymentMethod === 'cash' ? 'Espèces à la livraison' : order.paymentMethod}
                                 </p>
-                                <p className="text-xs text-black mt-0.5">
+                                <p className="text-xs text-ink mt-0.5">
                                   Adresse : {order.deliveryAddress} · {formatDateTimeFr(order.createdAt)}
                                 </p>
                               </div>
-                              <span className="text-xs font-mono font-semibold text-black">
+                              <span className="text-xs font-mono font-semibold text-ink">
                                 Statut : {currentStatus} · Paiement : {order.paymentStatus === 'confirmed' ? 'Encaissé' : 'À encaisser'}
                               </span>
                             </div>
 
-                            <div className="text-xs text-black dark:text-white space-y-1">
+                            <div className="text-xs text-ink space-y-1">
                               {order.subOrders.map((so) => (
                                 <p key={so.id}>
                                   <strong>{so.establishmentName}</strong> :{' '}
@@ -1082,17 +1082,17 @@ export function SuperadminPortal({
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono tabular-nums">
-                              <div className="p-2.5 rounded-lg bg-white dark:bg-black">
-                                <span className="block text-[10px] font-sans text-black">Total à encaisser client</span>
+                              <div className="p-2.5 rounded-lg bg-surface">
+                                <span className="block text-[10px] font-sans text-ink">Total à encaisser client</span>
                                 <strong>{formatXof(order.totalXof)}</strong>
                               </div>
-                              <div className="p-2.5 rounded-lg bg-white dark:bg-black">
-                                <span className="block text-[10px] font-sans text-black">Net à reverser aux salons</span>
+                              <div className="p-2.5 rounded-lg bg-surface">
+                                <span className="block text-[10px] font-sans text-ink">Net à reverser aux salons</span>
                                 <strong>{formatXof(vendorNetTotal)}</strong>
                               </div>
-                              <div className="p-2.5 rounded-lg bg-black/10">
-                                <span className="block text-[10px] font-sans text-black">Marge webmaster (+{db.platformSettings.marketplaceCommissionRate}%)</span>
-                                <strong className="text-black">{formatXof(order.platformCommissionXof)}</strong>
+                              <div className="p-2.5 rounded-lg bg-surface-2">
+                                <span className="block text-[10px] font-sans text-ink">Marge webmaster (+{db.platformSettings.marketplaceCommissionRate}%)</span>
+                                <strong className="text-ink">{formatXof(order.platformCommissionXof)}</strong>
                               </div>
                             </div>
 
@@ -1131,7 +1131,7 @@ export function SuperadminPortal({
               <div className="space-y-4">
                 <div>
                   <h3 className="font-bold">Chat interne — Webmaster ↔ salons & clients</h3>
-                  <p className="text-xs text-black">
+                  <p className="text-xs text-ink">
                     Supervisez toutes les conversations, répondez aux fils de support et ouvrez un fil direct avec un salon.
                   </p>
                 </div>
@@ -1160,24 +1160,24 @@ export function SuperadminPortal({
                 <ElevatedCard interactive={false} className="p-5 space-y-4">
                   <div>
                     <h3 className="text-sm font-bold">Messagerie client ↔ Webmaster (SMS)</h3>
-                    <p className="text-xs text-black">
+                    <p className="text-xs text-ink">
                       Messages reçus des clients connectés : répondez en in-app et par SMS au numéro de leur compte.
                     </p>
                   </div>
                   {incomingMessages.length === 0 ? (
-                    <p className="text-xs text-black">Aucun message entrant pour le moment.</p>
+                    <p className="text-xs text-ink">Aucun message entrant pour le moment.</p>
                   ) : (
                     incomingMessages.slice(0, 10).map((n) => (
-                      <div key={n.id} className="p-4 rounded-xl bg-white dark:bg-black space-y-2">
+                      <div key={n.id} className="p-4 rounded-xl bg-surface space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-sm font-semibold">
                             {n.senderName ?? 'Client'} — {n.title}
                           </p>
-                          <p className="text-[11px] text-black">
+                          <p className="text-[11px] text-ink">
                             {formatDateTimeFr(n.createdAt)} · {n.status}
                           </p>
                         </div>
-                        <p className="text-xs text-black dark:text-white">{n.message}</p>
+                        <p className="text-xs text-ink">{n.message}</p>
                         <div className="flex flex-wrap items-end gap-2">
                           <textarea
                             rows={2}
@@ -1198,7 +1198,7 @@ export function SuperadminPortal({
                       </div>
                     ))
                   )}
-                  <div className="flex flex-wrap items-end gap-2 pt-2 border-t border-black dark:border-white">
+                  <div className="flex flex-wrap items-end gap-2 pt-2 border-t border-line">
                     <div>
                       <label className={LABEL_CLASS}>SMS rapide — numéro</label>
                       <input
@@ -1223,20 +1223,20 @@ export function SuperadminPortal({
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-black">Journal SMS récent</p>
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-ink">Journal SMS récent</p>
                       <MotionButton variant="ghost" size="sm" disabled={retryBusy} onClick={() => void handleRetryFailedSms()}>
                         {retryBusy ? 'Relance…' : 'Réessayer les échecs'}
                       </MotionButton>
                     </div>
                     {smsLogs.length === 0 ? (
-                      <p className="text-xs text-black">Aucun envoi SMS journalisé.</p>
+                      <p className="text-xs text-ink">Aucun envoi SMS journalisé.</p>
                     ) : (
                       smsLogs.slice(0, 12).map((log) => (
                         <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-mono">
                             {log.recipient || '—'} · {log.status} · {log.attempts} tentative(s)
                           </span>
-                          <span className="text-black">
+                          <span className="text-ink">
                             {log.subject} — {log.createdAt ? formatDateTimeFr(log.createdAt) : ''}
                             {log.providerResponse ? ` · ${log.providerResponse}` : ''}
                           </span>
@@ -1248,12 +1248,12 @@ export function SuperadminPortal({
 
                 {db.supportTickets.map((t) => (
                   <ElevatedCard key={t.id} className="p-5">
-                    <div className="flex items-center justify-between text-xs text-black dark:text-white">
+                    <div className="flex items-center justify-between text-xs text-ink">
                       <span>{t.reference} · {t.organizationName} · Priorité {t.priority}</span>
-                      <span className="font-semibold text-black">{t.status}</span>
+                      <span className="font-semibold text-ink">{t.status}</span>
                     </div>
                     <h3 className="mt-1 font-bold">{t.subject}</h3>
-                    <p className="mt-2 text-xs text-black dark:text-white">
+                    <p className="mt-2 text-xs text-ink">
                       {t.messages[0]?.body}
                     </p>
                     {t.status !== 'resolved' && (
@@ -1288,14 +1288,14 @@ export function SuperadminPortal({
                   className={`${INPUT_CLASS} max-w-md`}
                 />
                 <ElevatedCard interactive={false} className="overflow-hidden">
-                  <div className="divide-y divide-black dark:divide-white">
+                  <div className="divide-y divide-line">
                     {filteredAudit.map((a) => (
                       <div key={a.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                         <div>
-                          <span className="font-mono text-xs font-bold text-black mr-2">{a.action}</span>
+                          <span className="font-mono text-xs font-bold text-ink mr-2">{a.action}</span>
                           <span>{a.details}</span>
                         </div>
-                        <span className="text-xs text-black whitespace-nowrap">
+                        <span className="text-xs text-ink whitespace-nowrap">
                           {a.actorName} · {formatDateTimeFr(a.createdAt)}
                         </span>
                       </div>
@@ -1362,7 +1362,7 @@ export function SuperadminPortal({
                       />
                     </div>
                   </div>
-                  <p className="text-xs text-black">
+                  <p className="text-xs text-ink">
                     Devise principale : {db.platformSettings.defaultCurrency} · Fuseau : {db.platformSettings.timezone}
                   </p>
                 </ElevatedCard>
@@ -1370,10 +1370,10 @@ export function SuperadminPortal({
                 <ElevatedCard interactive={false} className="p-6 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <Database className="w-5 h-5 text-black" />
+                      <Database className="w-5 h-5 text-ink" />
                       <div>
                         <h2 className="text-lg font-bold">Base Neon PostgreSQL</h2>
-                        <p className="text-xs text-black">
+                        <p className="text-xs text-ink">
                           {neonSummary
                             ? `Schéma ${neonSummary.schema} · ${neonSummary.tableCount} tables actives`
                             : 'Vérifiez les lignes synchronisées dans vos tables relationnelles.'}
@@ -1415,9 +1415,9 @@ export function SuperadminPortal({
                       ].map(([key, label]) => (
                         <div
                           key={key}
-                          className="px-3 py-2 rounded-lg bg-white dark:bg-black border border-black dark:border-white"
+                          className="px-3 py-2 rounded-lg bg-surface border border-line"
                         >
-                          <p className="text-[11px] text-black truncate">{label}</p>
+                          <p className="text-[11px] text-ink truncate">{label}</p>
                           <p className="text-sm font-mono font-bold tabular-nums">
                             {neonSummary.counts[key] ?? 0}
                           </p>
@@ -1427,7 +1427,7 @@ export function SuperadminPortal({
                   )}
 
                   {neonSummary?.updatedAt && (
-                    <p className="text-xs text-black">
+                    <p className="text-xs text-ink">
                       Dernière synchronisation : {formatDateTimeFr(neonSummary.updatedAt)}
                     </p>
                   )}

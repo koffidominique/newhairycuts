@@ -148,6 +148,35 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'settings', label: 'Paramètres & Plan', icon: Settings },
 ];
 
+/** Résout un token CSS de thème (--hc-*) en valeur concrète pour Recharts (SVG). */
+function themeVar(name: string): string {
+  if (typeof window === 'undefined') return '';
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** Libellés + couleurs sémantiques des statuts de sous-commandes boutique. */
+const SUBORDER_STATUS_LABEL: Record<OrderStatus, string> = {
+  pending: 'En attente',
+  confirmed: 'Confirmée',
+  preparing: 'En préparation',
+  ready: 'Prête',
+  shipped: 'Expédiée',
+  delivered: 'Livrée',
+  cancelled: 'Annulée',
+  refunded: 'Remboursée',
+};
+
+const SUBORDER_STATUS_TEXT: Record<OrderStatus, string> = {
+  pending: 'text-warning',
+  confirmed: 'text-info',
+  preparing: 'text-info',
+  ready: 'text-success',
+  shipped: 'text-accent',
+  delivered: 'text-success',
+  cancelled: 'text-danger',
+  refunded: 'text-muted',
+};
+
 export function SalonDashboard({
   db,
   initialEstId,
@@ -172,6 +201,14 @@ export function SalonDashboard({
   );
   const [activeOperatorId, setActiveOperatorId] = useState<string>(initialOperatorId ?? 'stf_1');
   const [orderBusy, setOrderBusy] = useState(false);
+  // Re-render quand la classe .dark bascule sur <html> : les couleurs Recharts
+  // lues via themeVar() suivent alors le thème actif (tokens --hc-chart-*).
+  const [, setThemeTick] = useState(0);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeTick((t) => t + 1));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
   const [serverSettlements, setServerSettlements] = useState<SettlementDto[]>([]);
   const [serverSubscription, setServerSubscription] = useState<OrganizationSubscriptionDto | null>(null);
   const [subRequestBusy, setSubRequestBusy] = useState(false);
@@ -694,7 +731,7 @@ export function SalonDashboard({
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-5 flex items-center justify-between border-b border-black dark:border-white">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-line">
         <button
           type="button"
           onClick={() => onNavigateUniverse('public')}
@@ -702,12 +739,12 @@ export function SalonDashboard({
         >
           <BrandLogo size="sm" />
         </button>
-        <span className="text-[10px] font-mono text-black">PRO</span>
+        <span className="text-[10px] font-mono text-ink">PRO</span>
       </div>
 
       {/* Establishment Switcher */}
-      <div className="p-4 border-b border-black dark:border-white">
-        <label className="text-[11px] font-medium text-black block mb-1.5">
+      <div className="p-4 border-b border-line">
+        <label className="text-[11px] font-medium text-ink block mb-1.5">
           Établissement actif
         </label>
         <select
@@ -721,7 +758,7 @@ export function SalonDashboard({
             </option>
           ))}
         </select>
-        <p className="mt-1.5 text-[11px] text-black truncate">
+        <p className="mt-1.5 text-[11px] text-ink truncate">
           Plan : {currentPlan?.name ?? 'Essentiel'} · {organization?.subscriptionStatus}
         </p>
       </div>
@@ -741,14 +778,14 @@ export function SalonDashboard({
               }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer ${
                 active
-                  ? 'bg-black text-white dark:bg-white dark:text-black shadow-[0_4px_12px_rgba(0,0,0,0.18)]'
-                  : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 hover:text-black dark:hover:text-white'
+                  ? 'bg-primary text-on-primary shadow-[0_4px_12px_rgba(46,24,48,0.18)]'
+                  : 'text-ink hover:bg-surface-2 hover:text-ink'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
               {item.id === 'chat' && chatUnread > 0 && (
-                <span className="ml-auto shrink-0 min-w-5 h-5 px-1 rounded-full bg-black text-white dark:bg-white dark:text-black text-[11px] font-bold flex items-center justify-center">
+                <span className="ml-auto shrink-0 min-w-5 h-5 px-1 rounded-full bg-gold text-night text-[11px] font-bold flex items-center justify-center">
                   {chatUnread}
                 </span>
               )}
@@ -758,20 +795,20 @@ export function SalonDashboard({
       </nav>
 
       {/* Bottom operator & navigation switch */}
-      <div className="p-3 border-t border-black dark:border-white space-y-2">
+      <div className="p-3 border-t border-line space-y-2">
         <button
           type="button"
           onClick={() => {
             setPinTargetStaffId(activeOperator.id);
             setPinModalOpen(true);
           }}
-          className="w-full p-2.5 rounded-lg bg-white dark:bg-black border border-black dark:border-white text-left cursor-pointer hover:border-black dark:hover:border-white transition-colors"
+          className="w-full p-2.5 rounded-lg bg-surface border border-line text-left cursor-pointer hover:border-linestrong transition-colors"
         >
-          <div className="flex items-center justify-between text-[11px] text-black">
+          <div className="flex items-center justify-between text-[11px] text-ink">
             <span>{ESTABLISHMENT_ROLE_LABELS[activeOperator.role]}</span>
             <Lock className="w-3 h-3" />
           </div>
-          <p className="text-xs font-semibold text-black dark:text-white truncate mt-0.5">
+          <p className="text-xs font-semibold text-ink truncate mt-0.5">
             {activeOperator.fullName}
           </p>
         </button>
@@ -802,7 +839,7 @@ export function SalonDashboard({
   if (subscriptionGateBlocked && effectiveSubscription) {
     const gateStatus = effectiveSubscription.status;
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-white dark:bg-black">
+      <div className="min-h-screen flex items-center justify-center p-6 bg-surface">
         <ElevatedCard interactive={false} className="max-w-md w-full p-6 text-center space-y-3">
           <h2 className="text-lg font-bold">
             {gateStatus === 'expired'
@@ -811,7 +848,7 @@ export function SalonDashboard({
                 ? 'Organisation suspendue'
                 : 'Accès salon bloqué'}
           </h2>
-          <p className="text-sm text-black dark:text-white">
+          <p className="text-sm text-ink">
             {gateStatus === 'expired' &&
               `L’essai ou l’abonnement de ${organization?.name ?? 'votre organisation'} a dépassé la période de grâce (fin le ${formatDateTimeFr(effectiveSubscription.graceEndsAt)}). Soumettez un paiement puis attendez la validation du Webmaster pour rouvrir l’accès.`}
             {gateStatus === 'suspended' &&
@@ -829,9 +866,9 @@ export function SalonDashboard({
   }
 
   return (
-    <div className="min-h-screen flex bg-white dark:bg-black text-black dark:text-white">
+    <div className="min-h-screen flex bg-surface text-ink">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-white dark:bg-black border-r-[1.5px] border-black dark:border-white shadow-[4px_0_18px_rgba(0,0,0,0.04)]">
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen bg-surface border-r-[1.5px] border-line shadow-[4px_0_18px_rgba(46,24,48,0.04)]">
         {sidebarContent}
       </aside>
 
@@ -846,18 +883,18 @@ export function SalonDashboard({
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 bg-white/95 dark:bg-black/95 backdrop-blur border-b-[1.5px] border-black dark:border-white flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 bg-surface/95 backdrop-blur border-b-[1.5px] border-line flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-black dark:border-white cursor-pointer"
+              className="lg:hidden p-2 rounded-lg border border-line cursor-pointer"
               aria-label="Ouvrir le menu"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <p className="text-[11px] text-black truncate">
+              <p className="text-[11px] text-ink truncate">
                 {establishment.name} / {NAV_ITEMS.find((i) => i.id === section)?.label}
               </p>
               <h1 className="text-base sm:text-lg font-bold truncate">
@@ -867,10 +904,10 @@ export function SalonDashboard({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <MotionButton variant="secondary" size="sm" onClick={onToggleTheme} aria-label="Changer thème">
+            <MotionButton variant="secondary" size="sm" onClick={onToggleTheme} aria-label="Changer de thème">
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </MotionButton>
-            <MotionButton variant="secondary" size="sm" onClick={() => setNotifOpen(true)}>
+            <MotionButton variant="secondary" size="sm" aria-label="Notifications" onClick={() => setNotifOpen(true)}>
               <Bell className="w-3.5 h-3.5" />
               {unreadNotifs > 0 && <span className="font-mono">{unreadNotifs}</span>}
             </MotionButton>
@@ -925,36 +962,36 @@ export function SalonDashboard({
                 {/* KPI Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-black dark:text-white">Encaissements réels</p>
-                    <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-black dark:text-white">
+                    <p className="text-xs text-ink">Encaissements réels</p>
+                    <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-ink">
                       {formatXof(collectedCash)}
                     </p>
-                    <p className="mt-1 text-xs text-black">
+                    <p className="mt-1 text-xs text-ink">
                       {paidTickets.length} tickets soldés · distinct du facturé
                     </p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5">
-                    <p className="text-xs text-black dark:text-white">CA facturé</p>
+                    <p className="text-xs text-ink">CA facturé</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {formatXof(billedRevenue)}
                     </p>
-                    <p className="mt-1 text-xs text-black">
+                    <p className="mt-1 text-xs text-ink">
                       Dépenses : {formatXof(totalExpenses)}
                     </p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('calendar')}>
-                    <p className="text-xs text-black dark:text-white">Rendez-vous du jour</p>
+                    <p className="text-xs text-ink">Rendez-vous du jour</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {todayBookingsCount}
                     </p>
-                    <p className="mt-1 text-xs text-black">Voir le calendrier →</p>
+                    <p className="mt-1 text-xs text-ink">Voir le calendrier →</p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('inventory')}>
-                    <p className="text-xs text-black dark:text-white">Alertes stock faible</p>
+                    <p className="text-xs text-ink">Alertes stock faible</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">
                       {lowStockCount}
                     </p>
-                    <p className="mt-1 text-xs text-black">
+                    <p className="mt-1 text-xs text-ink">
                       {lowStockCount > 0 ? 'Réapprovisionnement conseillé' : 'Niveaux optimaux'}
                     </p>
                   </ElevatedCard>
@@ -964,25 +1001,27 @@ export function SalonDashboard({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <ElevatedCard interactive={false} className="lg:col-span-7 p-6">
                     <h2 className="text-base font-bold mb-1">Performance encaissements par coiffeur</h2>
-                    <p className="text-xs text-black dark:text-white mb-5">
+                    <p className="text-xs text-ink mb-5">
                       Montants encaissés en FCFA sur les tickets payés
                     </p>
                     <div className="h-64 w-full">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={chartData}>
-                          <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#FFFFFF' : '#000000'} />
-                          <XAxis dataKey="name" stroke={darkMode ? '#FFFFFF' : '#000000'} fontSize={12} />
-                          <YAxis stroke={darkMode ? '#FFFFFF' : '#000000'} fontSize={12} />
+                          <CartesianGrid strokeDasharray="3 3" stroke={themeVar('--hc-border')} />
+                          <XAxis dataKey="name" stroke={themeVar('--hc-border-strong')} fontSize={12} tick={{ fill: themeVar('--hc-muted') }} />
+                          <YAxis stroke={themeVar('--hc-border-strong')} fontSize={12} tick={{ fill: themeVar('--hc-muted') }} width={44} tickFormatter={(v) => { const n = Number(v); return n >= 1000000 ? `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`; }} />
                           <Tooltip
+                            cursor={{ fill: themeVar('--hc-surface-2'), fillOpacity: 0.55 }}
                             formatter={(val) => formatXof(Number(val))}
                             contentStyle={{
-                              backgroundColor: darkMode ? '#000000' : '#FFFFFF',
-                              border: `1.5px solid ${darkMode ? '#FFFFFF' : '#000000'}`,
+                              backgroundColor: themeVar('--hc-surface'),
+                              color: themeVar('--hc-ink'),
+                              border: `1.5px solid ${themeVar('--hc-border-strong')}`,
                               borderRadius: '10px',
                               fontSize: '12px',
                             }}
                           />
-                          <Bar dataKey="total" fill={darkMode ? '#FFFFFF' : '#000000'} radius={[6, 6, 0, 0]} />
+                          <Bar dataKey="total" fill={themeVar('--hc-chart-revenue')} radius={[6, 6, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -999,13 +1038,13 @@ export function SalonDashboard({
                       {estTickets.slice(0, 5).map((t) => (
                         <div
                           key={t.id}
-                          className="flex items-center justify-between gap-3 py-2.5 border-b border-black dark:border-white last:border-0 text-sm"
+                          className="flex items-center justify-between gap-3 py-2.5 border-b border-line last:border-0 text-sm"
                         >
                           <div className="min-w-0">
                             <p className="font-semibold truncate">
                               {t.reference} · {t.customerName}
                             </p>
-                            <p className="text-xs text-black">
+                            <p className="text-xs text-ink">
                               {t.stylistName ?? 'Comptoir'} · {t.status}
                             </p>
                           </div>
@@ -1036,8 +1075,8 @@ export function SalonDashboard({
             {section === 'tickets' && (
               <ElevatedCard interactive={false} className="overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+                  <table className="w-full min-w-[640px] text-sm">
+                    <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                       <tr>
                         <th className="px-5 py-3 font-semibold">Référence</th>
                         <th className="px-5 py-3 font-semibold">Client</th>
@@ -1047,12 +1086,12 @@ export function SalonDashboard({
                         <th className="px-5 py-3 font-semibold text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-black dark:divide-white">
+                    <tbody className="divide-y divide-line">
                       {estTickets.map((t) => (
-                        <tr key={t.id} className="hover:bg-white/60 dark:hover:bg-black/60">
+                        <tr key={t.id} className="hover:bg-surface-2">
                           <td className="px-5 py-3 font-mono font-semibold">{t.reference}</td>
                           <td className="px-5 py-3">{t.customerName}</td>
-                          <td className="px-5 py-3 text-xs text-black dark:text-white">
+                          <td className="px-5 py-3 text-xs text-ink">
                             {t.stylistName ?? 'Comptoir'}
                           </td>
                           <td className="px-5 py-3 text-xs font-semibold">
@@ -1109,16 +1148,16 @@ export function SalonDashboard({
                   {estServices.map((s) => (
                     <ElevatedCard key={s.id} className="p-5 flex flex-col justify-between gap-3">
                       <div>
-                        <div className="flex items-center justify-between text-xs text-black dark:text-white">
+                        <div className="flex items-center justify-between text-xs text-ink">
                           <span>{s.category} · {s.durationMin} min</span>
-                          <span className={s.active ? 'text-black font-semibold' : 'text-black'}>
+                          <span className={s.active ? 'text-ink font-semibold' : 'text-ink'}>
                             {s.active ? 'Actif' : 'Inactif'}
                           </span>
                         </div>
                         <h3 className="mt-1 font-bold text-base">{s.name}</h3>
-                        <p className="mt-1 text-xs text-black dark:text-white">{s.description}</p>
+                        <p className="mt-1 text-xs text-ink">{s.description}</p>
                       </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-black dark:border-white">
+                      <div className="flex items-center justify-between pt-2 border-t border-line">
                         <p className="font-mono font-extrabold tabular-nums text-lg">
                           {formatXof(s.priceXof)}
                         </p>
@@ -1149,8 +1188,8 @@ export function SalonDashboard({
                 </div>
                 <ElevatedCard interactive={false} className="overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+                    <table className="w-full min-w-[640px] text-sm">
+                      <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                         <tr>
                           <th className="px-5 py-3 font-semibold">Client</th>
                           <th className="px-5 py-3 font-semibold">Téléphone</th>
@@ -1159,16 +1198,16 @@ export function SalonDashboard({
                           <th className="px-5 py-3 font-semibold text-right">Total dépensé</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-black dark:divide-white">
+                      <tbody className="divide-y divide-line">
                         {estCustomers.map((c) => (
-                          <tr key={c.id} className="hover:bg-white/60 dark:hover:bg-black/60">
+                          <tr key={c.id} className="hover:bg-surface-2">
                             <td className="px-5 py-3">
                               <p className="font-semibold">{c.fullName}</p>
-                              <p className="text-xs text-black">{c.notes}</p>
+                              <p className="text-xs text-ink">{c.notes}</p>
                             </td>
                             <td className="px-5 py-3 font-mono text-xs">{c.phone}</td>
                             <td className="px-5 py-3 font-mono tabular-nums text-right">{c.totalVisits}</td>
-                            <td className="px-5 py-3 font-mono tabular-nums text-right text-black">
+                            <td className="px-5 py-3 font-mono tabular-nums text-right text-ink">
                               {c.loyaltyPoints} pts
                             </td>
                             <td className="px-5 py-3 font-mono font-bold tabular-nums text-right">
@@ -1186,7 +1225,7 @@ export function SalonDashboard({
             {section === 'team' && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-black dark:text-white">
+                  <p className="text-xs text-ink">
                     Quota plan {currentPlan?.name} : {estStaff.length} / {currentPlan?.maxStaff ?? 6} membres
                   </p>
                   <MotionButton variant="accent" onClick={() => setNewStaffOpen(true)}>
@@ -1198,16 +1237,16 @@ export function SalonDashboard({
                   {estStaff.map((m) => (
                     <ElevatedCard key={m.id} className="p-5 space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-black">
+                        <span className="font-semibold text-ink">
                           {ESTABLISHMENT_ROLE_LABELS[m.role]}
                         </span>
-                        <span className={m.pinLocked ? 'text-black font-semibold' : 'text-black'}>
+                        <span className={m.pinLocked ? 'text-ink font-semibold' : 'text-ink'}>
                           {m.pinLocked ? 'PIN bloqué' : 'Actif'}
                         </span>
                       </div>
                       <h3 className="text-base font-bold">{m.fullName}</h3>
-                      <p className="text-xs text-black dark:text-white">{m.specialty}</p>
-                      <p className="text-xs font-mono text-black">
+                      <p className="text-xs text-ink">{m.specialty}</p>
+                      <p className="text-xs font-mono text-ink">
                         Comm. prestations : {m.serviceCommissionRate}% · produits : {m.productCommissionRate}%
                       </p>
                       {m.pinLocked && (
@@ -1229,8 +1268,8 @@ export function SalonDashboard({
               <div className="space-y-6">
                 <ElevatedCard interactive={false} className="overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+                    <table className="w-full min-w-[640px] text-sm">
+                      <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                         <tr>
                           <th className="px-5 py-3 font-semibold">Produit</th>
                           <th className="px-5 py-3 font-semibold">Catégorie</th>
@@ -1239,17 +1278,17 @@ export function SalonDashboard({
                           <th className="px-5 py-3 font-semibold text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-black dark:divide-white">
+                      <tbody className="divide-y divide-line">
                         {estProducts.map((p) => {
                           const low = p.stockQty <= p.lowStockThreshold;
                           return (
                             <tr key={p.id}>
                               <td className="px-5 py-3 font-semibold">{p.name}</td>
-                              <td className="px-5 py-3 text-xs text-black dark:text-white">{p.category}</td>
-                              <td className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${low ? 'text-black' : ''}`}>
+                              <td className="px-5 py-3 text-xs text-ink">{p.category}</td>
+                              <td className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${low ? 'text-ink' : ''}`}>
                                 {p.stockQty}
                               </td>
-                              <td className="px-5 py-3 font-mono tabular-nums text-right text-black">
+                              <td className="px-5 py-3 font-mono tabular-nums text-right text-ink">
                                 {p.lowStockThreshold}
                               </td>
                               <td className="px-5 py-3 text-right">
@@ -1269,13 +1308,13 @@ export function SalonDashboard({
                   <h3 className="text-sm font-bold mb-3">Journal des mouvements de stock</h3>
                   <div className="space-y-2">
                     {estMovements.slice(0, 8).map((m) => (
-                      <div key={m.id} className="flex items-center justify-between text-xs py-2 border-b border-black dark:border-white last:border-0">
+                      <div key={m.id} className="flex items-center justify-between text-xs py-2 border-b border-line last:border-0">
                         <div>
                           <span className="font-semibold">{m.productName}</span>
-                          <span className="mx-2 text-black">·</span>
-                          <span className="text-black dark:text-white">{m.reason}</span>
+                          <span className="mx-2 text-ink">·</span>
+                          <span className="text-ink">{m.reason}</span>
                         </div>
-                        <span className={`font-mono font-bold tabular-nums ${m.deltaQty > 0 ? 'text-black' : 'text-black'}`}>
+                        <span className={`font-mono font-bold tabular-nums ${m.deltaQty > 0 ? 'text-ink' : 'text-ink'}`}>
                           {m.deltaQty > 0 ? `+${m.deltaQty}` : m.deltaQty} → {m.resultingQty}
                         </span>
                       </div>
@@ -1302,7 +1341,7 @@ export function SalonDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-bold">Mes produits &amp; commandes boutique</h2>
-                    <p className="text-xs text-black dark:text-white mt-0.5">
+                    <p className="text-xs text-ink mt-0.5">
                       Chaque produit soumis est vérifié par le webmaster. Majoration publique : +{markupPercent}% (livraison &amp; encaissement espèces coordonnés par la plateforme).
                     </p>
                   </div>
@@ -1325,37 +1364,37 @@ export function SalonDashboard({
                         : 'Suspendu';
                     const statusClass =
                       p.moderationStatus === 'approved'
-                        ? 'text-black'
+                        ? 'text-ink'
                         : p.moderationStatus === 'pending'
-                        ? 'text-black'
-                        : 'text-black';
+                        ? 'text-ink'
+                        : 'text-ink';
                     return (
                       <ElevatedCard key={p.id} className="overflow-hidden flex flex-col">
-                        <div className="aspect-[16/10] w-full bg-white dark:bg-black overflow-hidden">
+                        <div className="aspect-[16/10] w-full bg-surface overflow-hidden">
                           <SafeImage src={p.imageUrl} alt={p.name} className="w-full h-full" />
                         </div>
                         <div className="p-4 flex-1 flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="text-black truncate">{p.category}</span>
+                            <span className="text-ink truncate">{p.category}</span>
                             <span className={`font-semibold shrink-0 ${statusClass}`}>{statusLabel}</span>
                           </div>
                           <h3 className="font-bold text-sm">{p.name}</h3>
-                          <p className="text-xs text-black dark:text-white line-clamp-2 flex-1">
+                          <p className="text-xs text-ink line-clamp-2 flex-1">
                             {p.description}
                           </p>
                           {p.rejectionReason && (
-                            <p className="text-[11px] text-black">Motif : {p.rejectionReason}</p>
+                            <p className="text-[11px] text-ink">Motif : {p.rejectionReason}</p>
                           )}
-                          <div className="pt-2 border-t border-black dark:border-white space-y-1 text-xs font-mono tabular-nums">
+                          <div className="pt-2 border-t border-line space-y-1 text-xs font-mono tabular-nums">
                             <div className="flex justify-between">
-                              <span className="text-black">Prix salon</span>
-                              <span className="font-semibold">{formatXof(pricing.vendorPriceXof)}</span>
+                              <span className="text-ink">Prix salon</span>
+                              <span className="font-semibold tabular-nums">{formatXof(pricing.vendorPriceXof)}</span>
                             </div>
                             <div className="flex justify-between">
-                              <span className="text-black">Prix public (+{pricing.markupPercent}%)</span>
-                              <span className="font-bold text-black">{formatXof(pricing.publicPriceXof)}</span>
+                              <span className="text-ink">Prix public (+{pricing.markupPercent}%)</span>
+                              <span className="font-bold text-ink tabular-nums">{formatXof(pricing.publicPriceXof)}</span>
                             </div>
-                            <p className="text-[11px] font-sans text-black pt-0.5">
+                            <p className="text-[11px] font-sans text-ink pt-0.5">
                               Stock : {p.stockQty} · {p.publishedToMarketplace ? 'Boutique en ligne' : 'Vente comptoir'}
                             </p>
                             <div className="flex gap-2 pt-2 font-sans">
@@ -1402,7 +1441,7 @@ export function SalonDashboard({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-base font-bold">Règlements vendeur</h3>
-                      <p className="text-xs text-black dark:text-white mt-1">
+                      <p className="text-xs text-ink mt-1">
                         Net en attente (sous-commandes livrées et encaissées) :{' '}
                         <strong>{formatXof(pendingSettlement.netPayableXof)}</strong> sur{' '}
                         {pendingSettlement.items.length} sous-commande(s)
@@ -1429,7 +1468,7 @@ export function SalonDashboard({
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-xs text-black dark:text-white">Aucun règlement généré pour le moment.</p>
+                      <p className="text-xs text-ink">Aucun règlement généré pour le moment.</p>
                     )
                   ) : localSettlements.length > 0 ? (
                     <ul className="text-sm space-y-1">
@@ -1441,7 +1480,7 @@ export function SalonDashboard({
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-xs text-black dark:text-white">Aucun règlement généré pour le moment.</p>
+                    <p className="text-xs text-ink">Aucun règlement généré pour le moment.</p>
                   )}
                 </ElevatedCard>
 
@@ -1452,7 +1491,7 @@ export function SalonDashboard({
                     return (
                     <ElevatedCard key={sub.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <p className="text-xs text-black dark:text-white">
+                        <p className="text-xs text-ink">
                           {sub.reference} · Client : {order.customerName} · Net salon : {formatXof(sub.vendorNetXof)}
                           {' · '}Total public : {formatXof(sub.subtotalXof)}
                         </p>
@@ -1461,11 +1500,15 @@ export function SalonDashboard({
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="text-xs font-mono font-semibold text-black mr-2">
-                          {sub.status}
+                        <span
+                          className={`text-xs font-semibold mr-2 ${
+                            SUBORDER_STATUS_TEXT[sub.status] ?? 'text-muted'
+                          }`}
+                        >
+                          {SUBORDER_STATUS_LABEL[sub.status] ?? sub.status}
                         </span>
                         {paid ? (
-                          <span className="text-xs font-semibold text-black mr-2">Encaissé</span>
+                          <span className="text-xs font-semibold text-success mr-2">Encaissé</span>
                         ) : (
                           <>
                             <MotionButton
@@ -1502,6 +1545,11 @@ export function SalonDashboard({
                           </MotionButton>
                         )}
                         {sub.status === 'ready' && (
+                          <MotionButton size="sm" variant="accent" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'shipped')}>
+                            Expédier
+                          </MotionButton>
+                        )}
+                        {sub.status === 'shipped' && (
                           <MotionButton size="sm" variant="primary" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'delivered')}>
                             Livrée
                           </MotionButton>
@@ -1531,7 +1579,7 @@ export function SalonDashboard({
               <div className="space-y-6">
                 <div>
                   <h2 className="text-lg font-bold">File d’attente</h2>
-                  <p className="text-xs text-black dark:text-white mt-0.5">
+                  <p className="text-xs text-ink mt-0.5">
                     Numérotez vos clients, appelez-les dans l’ordre et suivez les temps d’attente en temps réel.
                   </p>
                 </div>
@@ -1548,7 +1596,7 @@ export function SalonDashboard({
               <div className="space-y-6">
                 <div>
                   <h2 className="text-lg font-bold">Messagerie interne</h2>
-                  <p className="text-xs text-black dark:text-white mt-0.5">
+                  <p className="text-xs text-ink mt-0.5">
                     Discutez en temps réel avec le Webmaster HairyCut, votre équipe et vos clients.
                   </p>
                 </div>
@@ -1572,7 +1620,7 @@ export function SalonDashboard({
                   <ElevatedCard interactive={false} className="lg:col-span-7 p-6 space-y-4">
                     <div>
                       <h2 className="text-lg font-bold">Personnaliser mon salon</h2>
-                      <p className="text-xs text-black dark:text-white">
+                      <p className="text-xs text-ink">
                         Modifiez l’identité, le nombre de chaises et les publics accueillis par votre établissement.
                       </p>
                     </div>
@@ -1668,8 +1716,8 @@ export function SalonDashboard({
                                   onClick={() => handleToggleSetAudience(id)}
                                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
                                     active
-                                      ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
-                                      : 'border-black dark:border-white text-black dark:text-white'
+                                      ? 'bg-primary text-on-primary border-primary'
+                                      : 'border-line text-ink'
                                   }`}
                                 >
                                   {label}
@@ -1704,7 +1752,7 @@ export function SalonDashboard({
                   <ElevatedCard interactive={false} className="lg:col-span-5 p-6 space-y-4">
                     <div>
                       <h2 className="text-lg font-bold">Catégories de prestations</h2>
-                      <p className="text-xs text-black dark:text-white">
+                      <p className="text-xs text-ink">
                         Ajustez les catégories utilisées dans vos prestations et réservations.
                       </p>
                     </div>
@@ -1712,7 +1760,7 @@ export function SalonDashboard({
                       {setCategories.map((cat) => (
                         <span
                           key={cat}
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-black border border-black dark:border-white text-xs font-medium"
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface border border-line text-xs font-medium"
                         >
                           {cat}
                           <button
@@ -1729,7 +1777,7 @@ export function SalonDashboard({
                                 )
                               );
                             }}
-                            className="text-black hover:text-black cursor-pointer"
+                            className="text-ink hover:text-ink cursor-pointer"
                             aria-label={`Supprimer ${cat}`}
                           >
                             <Trash2 className="w-3 h-3" />
@@ -1773,8 +1821,8 @@ export function SalonDashboard({
                         Ajouter
                       </MotionButton>
                     </div>
-                    <div className="pt-3 border-t border-black dark:border-white flex items-center justify-between text-xs">
-                      <span className="text-black">{estServices.length} prestation(s) active(s)</span>
+                    <div className="pt-3 border-t border-line flex items-center justify-between text-xs">
+                      <span className="text-ink">{estServices.length} prestation(s) active(s)</span>
                       <MotionButton variant="ghost" size="sm" onClick={() => setSection('services')}>
                         Gérer les prestations →
                       </MotionButton>
@@ -1787,14 +1835,14 @@ export function SalonDashboard({
                 <ElevatedCard interactive={false} className="p-6 space-y-5">
                   <div className="space-y-2">
                     <h2 className="text-lg font-bold">Abonnement SaaS actuel</h2>
-                    <p className="text-sm text-black dark:text-white">
+                    <p className="text-sm text-ink">
                       Organisation : <strong>{organization?.name}</strong>
                     </p>
                   </div>
-                  <div className="p-4 rounded-xl bg-white dark:bg-black space-y-1 text-sm">
+                  <div className="p-4 rounded-xl bg-surface space-y-1 text-sm">
                     <p className="font-bold text-base">{currentPlan?.name}</p>
                     <p className="font-mono tabular-nums">{formatXof(currentPlan?.monthlyPriceXof ?? 0)} / mois</p>
-                    <p className="text-xs text-black">
+                    <p className="text-xs text-ink">
                       Max {currentPlan?.maxEstablishments} établissement(s) · {currentPlan?.maxStaff} membres · Statut : {effectiveSubscription?.status ?? organization?.subscriptionStatus}
                     </p>
                     {effectiveSubscription && (
@@ -1814,7 +1862,7 @@ export function SalonDashboard({
                     )}
                     {(serverInvoices.length > 0 || db.paymentRequests.some((r) => r.organizationId === organization?.id && r.status === 'approved')) && (
                       <div className="pt-2 space-y-1.5">
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-black">Factures récentes</p>
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-ink">Factures récentes</p>
                         {serverInvoices.length > 0
                           ? serverInvoices.slice(0, 5).map((inv) => (
                               <div key={inv.id} className="flex items-center justify-between gap-2 text-xs">
@@ -1822,7 +1870,7 @@ export function SalonDashboard({
                                   {inv.planId} · {formatXof(inv.amountXof)} · {inv.status}
                                   {inv.paymentReference ? ` · réf. ${inv.paymentReference}` : ''}
                                 </span>
-                                <span className="text-black">
+                                <span className="text-ink">
                                   {inv.paidAt
                                     ? `Payée le ${formatDateTimeFr(inv.paidAt)}`
                                     : inv.dueAt
@@ -1840,7 +1888,7 @@ export function SalonDashboard({
                                   <span>
                                     {r.requestedPlanId} · {formatXof(r.amountXof)} · payée
                                   </span>
-                                  <span className="text-black">réf. {r.paymentReference}</span>
+                                  <span className="text-ink">réf. {r.paymentReference}</span>
                                 </div>
                               ))}
                       </div>
@@ -1848,7 +1896,7 @@ export function SalonDashboard({
                   </div>
 
                   {organization && (
-                    <div className="pt-2 border-t border-black dark:border-white space-y-3">
+                    <div className="pt-2 border-t border-line space-y-3">
                       {(() => {
                         const orgEsts = db.establishments.filter((e) => e.organizationId === organization.id);
                         const maxEsts = currentPlan?.maxEstablishments ?? 1;
@@ -1857,7 +1905,7 @@ export function SalonDashboard({
                             <div className="flex items-center justify-between gap-2">
                               <div>
                                 <h3 className="text-sm font-semibold">Établissements rattachés</h3>
-                                <p className="text-xs font-mono tabular-nums text-black">
+                                <p className="text-xs font-mono tabular-nums text-ink">
                                   Quota utilisé : {orgEsts.length} / {maxEsts}
                                 </p>
                               </div>
@@ -1875,11 +1923,11 @@ export function SalonDashboard({
                               {orgEsts.map((e) => (
                                 <div
                                   key={e.id}
-                                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white dark:bg-black text-sm"
+                                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-surface text-sm"
                                 >
                                   <div>
                                     <p className="font-medium">{e.name}</p>
-                                    <p className="text-xs text-black">
+                                    <p className="text-xs text-ink">
                                       {e.commune} · {e.seatCount} sièges · {e.isPublished ? 'Publié' : 'Brouillon'}
                                     </p>
                                   </div>
@@ -1887,12 +1935,12 @@ export function SalonDashboard({
                                     <button
                                       type="button"
                                       onClick={() => setActiveEstId(e.id)}
-                                      className="text-xs font-medium text-black hover:underline cursor-pointer"
+                                      className="text-xs font-medium text-ink hover:underline cursor-pointer"
                                     >
                                       Ouvrir
                                     </button>
                                   ) : (
-                                    <span className="text-xs text-black font-medium">Actif</span>
+                                    <span className="text-xs text-ink font-medium">Actif</span>
                                   )}
                                 </div>
                               ))}
@@ -1906,7 +1954,7 @@ export function SalonDashboard({
 
                 <ElevatedCard interactive={false} className="p-6 space-y-4">
                   <h2 className="text-lg font-bold">Demander une mise à niveau</h2>
-                  <p className="text-xs text-black dark:text-white">
+                  <p className="text-xs text-ink">
                     Aucun abonnement n’est activé sans validation manuelle de la référence par le Superadmin.
                   </p>
                   <form
@@ -2044,7 +2092,7 @@ export function SalonDashboard({
       {/* Refund Modal */}
       <ModalDialog open={Boolean(refundTargetId)} onClose={() => setRefundTargetId(null)} title="Rembourser le ticket" maxWidth="max-w-md">
         <form onSubmit={handleRefund} className="space-y-4">
-          <p className="text-xs text-black dark:text-white">
+          <p className="text-xs text-ink">
             Un ticket payé n’est jamais supprimé. Le remboursement génère une écriture tracée et réintègre les produits en stock.
           </p>
           <div>
@@ -2328,7 +2376,7 @@ export function SalonDashboard({
             <div className="sm:col-span-8 space-y-2">
               <label className={LABEL_CLASS}>Image (PNG/JPG/WEBP ≤ 1,5 Mo ou lien https://)</label>
               <div className="flex flex-wrap gap-2">
-                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-black dark:border-white text-xs font-medium cursor-pointer hover:border-black dark:hover:border-white">
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border-[1.5px] border-line text-xs font-medium cursor-pointer hover:border-linestrong">
                   <Upload className="w-3.5 h-3.5" />
                   Importer
                   <input
@@ -2348,14 +2396,14 @@ export function SalonDashboard({
                   className={`${INPUT_CLASS} flex-1 min-w-[160px] py-2 text-xs`}
                 />
               </div>
-              {prdImageError && <p className="text-xs text-black">{prdImageError}</p>}
+              {prdImageError && <p className="text-xs text-ink">{prdImageError}</p>}
             </div>
             <div className="sm:col-span-4 flex justify-end">
-              <div className="w-20 h-20 rounded-xl overflow-hidden border border-black dark:border-white bg-white dark:bg-black flex items-center justify-center">
+              <div className="w-20 h-20 rounded-xl overflow-hidden border border-line bg-surface flex items-center justify-center">
                 {prdPreviewSrc ? (
                   <SafeImage src={prdPreviewSrc} alt="Aperçu" className="w-full h-full" />
                 ) : (
-                  <span className="text-[10px] text-black text-center px-1">Aperçu</span>
+                  <span className="text-[10px] text-ink text-center px-1">Aperçu</span>
                 )}
               </div>
             </div>
@@ -2367,18 +2415,18 @@ export function SalonDashboard({
           </div>
 
           {prdPublish && (
-            <div className="p-3 rounded-xl bg-black/5 border border-black/30 text-xs font-mono tabular-nums space-y-0.5">
+            <div className="p-3 rounded-xl bg-surface-2 border border-line/30 text-xs font-mono tabular-nums space-y-0.5">
               <div className="flex justify-between">
-                <span className="text-black">Prix salon (vous)</span>
-                <span>{formatXof(prdLivePricing.vendorPriceXof)}</span>
+                <span className="text-ink">Prix salon (vous)</span>
+                <span className="tabular-nums">{formatXof(prdLivePricing.vendorPriceXof)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-black">Majoration plateforme (+{prdLivePricing.markupPercent}%)</span>
-                <span className="text-black">+{formatXof(prdLivePricing.markupXof)}</span>
+                <span className="text-ink">Majoration plateforme (+{prdLivePricing.markupPercent}%)</span>
+                <span className="text-ink tabular-nums">+{formatXof(prdLivePricing.markupXof)}</span>
               </div>
-              <div className="flex justify-between font-bold pt-1 border-t border-black/20">
+              <div className="flex justify-between font-bold pt-1 border-t border-line/20">
                 <span>Prix public affiché</span>
-                <span className="text-black">{formatXof(prdLivePricing.publicPriceXof)}</span>
+                <span className="text-ink tabular-nums">{formatXof(prdLivePricing.publicPriceXof)}</span>
               </div>
             </div>
           )}
@@ -2501,14 +2549,14 @@ export function SalonDashboard({
           {estNotifs.map((n) => (
             <div
               key={n.id}
-              className="p-3.5 rounded-xl bg-white dark:bg-black border border-black dark:border-white"
+              className="p-3.5 rounded-xl bg-surface border border-line"
             >
-              <div className="flex items-center justify-between text-[11px] text-black">
+              <div className="flex items-center justify-between text-[11px] text-ink">
                 <span>{n.channel.toUpperCase()}</span>
                 <span>{formatDateTimeFr(n.createdAt)}</span>
               </div>
               <p className="mt-1 text-sm font-semibold">{n.title}</p>
-              <p className="mt-0.5 text-xs text-black dark:text-white">{n.message}</p>
+              <p className="mt-0.5 text-xs text-ink">{n.message}</p>
             </div>
           ))}
           {estNotifs.length > 0 && (
@@ -2543,7 +2591,7 @@ export function SalonDashboard({
           )}
 
           <form
-            className="pt-3 border-t border-black dark:border-white space-y-2"
+            className="pt-3 border-t border-line space-y-2"
             onSubmit={async (e) => {
               e.preventDefault();
               if (!userToken) {

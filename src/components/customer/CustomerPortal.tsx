@@ -127,8 +127,8 @@ export function CustomerPortal({
   }
 
   return (
-    <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white">
-      <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-black/95 backdrop-blur border-b-[1.5px] border-black dark:border-white">
+    <div className="min-h-screen bg-surface text-ink">
+      <header className="sticky top-0 z-30 h-16 bg-surface/95 backdrop-blur border-b-[1.5px] border-line">
         <div className="max-w-6xl mx-auto h-full px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <MotionButton variant="ghost" size="sm" onClick={() => onNavigateUniverse('public')}>
@@ -136,12 +136,12 @@ export function CustomerPortal({
               Accueil
             </MotionButton>
             <BrandLogo size="sm" />
-            <span className="hidden sm:inline text-xs font-medium text-black whitespace-nowrap">
+            <span className="hidden sm:inline text-xs font-medium text-ink whitespace-nowrap">
               · Espace Client
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <MotionButton variant="secondary" size="sm" onClick={onToggleTheme}>
+            <MotionButton variant="secondary" size="sm" aria-label="Changer de thème" onClick={onToggleTheme}>
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </MotionButton>
             {onOpenAccount && (
@@ -160,7 +160,7 @@ export function CustomerPortal({
       <main className="max-w-6xl mx-auto px-6 py-10">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
           <div>
-            <p className="text-xs text-black dark:text-white">
+            <p className="text-xs text-ink">
               {prefs.fullName} · {prefs.phone}
             </p>
             <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Mon espace personnel</h1>
@@ -187,7 +187,7 @@ export function CustomerPortal({
             <div className="space-y-4">
               {myBookings.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-10 text-center">
-                  <Calendar className="w-8 h-8 mx-auto text-black mb-2" />
+                  <Calendar className="w-8 h-8 mx-auto text-ink mb-2" />
                   <p className="text-sm font-medium">Aucune réservation enregistrée.</p>
                 </ElevatedCard>
               ) : (
@@ -196,11 +196,11 @@ export function CustomerPortal({
                   return (
                     <ElevatedCard key={b.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <p className="text-xs text-black dark:text-white">
+                        <p className="text-xs text-ink">
                           {b.reference} · {est?.name ?? 'Salon'} · {BOOKING_STATUS_FR[b.status]}
                         </p>
                         <h3 className="mt-1 text-base font-bold">{b.serviceName}</h3>
-                        <p className="mt-1 text-xs text-black dark:text-white">
+                        <p className="mt-1 text-xs text-ink">
                           {b.date} de {b.startTime} à {b.endTime} · Coiffeur : {b.stylistName}
                         </p>
                       </div>
@@ -223,15 +223,15 @@ export function CustomerPortal({
             <div className="space-y-5">
               {myOrders.length === 0 ? (
                 <ElevatedCard interactive={false} className="p-10 text-center">
-                  <Package className="w-8 h-8 mx-auto text-black mb-2" />
+                  <Package className="w-8 h-8 mx-auto text-ink mb-2" />
                   <p className="text-sm font-medium">Aucun achat boutique pour le moment.</p>
                 </ElevatedCard>
               ) : (
                 myOrders.map((ord) => (
                   <ElevatedCard key={ord.id} interactive={false} className="p-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-black dark:border-white">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-line">
                       <div>
-                        <p className="text-xs text-black dark:text-white">
+                        <p className="text-xs text-ink">
                           {ord.reference} · {formatDateTimeFr(ord.createdAt)} ·{' '}
                           {ord.fulfillmentMode === 'pickup' ? 'Retrait en salon' : 'Livraison coordonnée'}
                         </p>
@@ -248,11 +248,11 @@ export function CustomerPortal({
                       {ord.subOrders.map((sub) => (
                         <div
                           key={sub.id}
-                          className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white"
+                          className="p-4 rounded-xl bg-surface border border-line"
                         >
-                          <div className="flex items-center justify-between text-xs text-black dark:text-white">
+                          <div className="flex items-center justify-between text-xs text-ink">
                             <span className="font-mono font-semibold">{sub.reference}</span>
-                            <span className="font-semibold text-black dark:text-white">
+                            <span className="font-semibold text-ink">
                               {ORDER_STATUS_FR[sub.status]}
                             </span>
                           </div>
@@ -260,7 +260,7 @@ export function CustomerPortal({
                             <Package className="w-3.5 h-3.5" />
                             {sub.establishmentName}
                           </p>
-                          <ul className="mt-2 space-y-1 text-xs text-black dark:text-white">
+                          <ul className="mt-2 space-y-1 text-xs text-ink">
                             {sub.items.map((it) => (
                               <li key={it.productId} className="flex justify-between">
                                 <span>
@@ -283,23 +283,23 @@ export function CustomerPortal({
             <div className="space-y-8">
               <div className="space-y-3">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Store className="w-4 h-4 text-black" />
+                  <Store className="w-4 h-4 text-ink" />
                   Salons favoris ({favSalons.length})
                 </h2>
                 {favSalons.length === 0 ? (
-                  <p className="text-xs text-black">
+                  <p className="text-xs text-ink">
                     Ajoutez un salon en favori depuis la page Salons pour le retrouver ici.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {favSalons.map((salon) => (
                       <ElevatedCard key={salon.id} className="p-4 flex items-center gap-4">
-                        <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-white dark:bg-black">
+                        <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-surface">
                           <SafeImage src={salon.imageUrl} alt={salon.name} className="w-full h-full" />
                         </div>
                         <div className="flex-1 min-w-0">
                           <h3 className="font-bold text-sm truncate">{salon.name}</h3>
-                          <p className="text-xs text-black">{salon.commune} · {salon.phone}</p>
+                          <p className="text-xs text-ink">{salon.commune} · {salon.phone}</p>
                         </div>
                         <button
                           type="button"
@@ -307,7 +307,7 @@ export function CustomerPortal({
                             onUpdateDb(toggleFavoriteSalon(db, salon.id));
                             onNotify('Retiré des favoris.', 'info');
                           }}
-                          className="p-2 text-black cursor-pointer"
+                          className="p-2 text-ink cursor-pointer"
                           aria-label="Retirer des favoris"
                         >
                           <Heart className="w-4 h-4 fill-current" />
@@ -320,11 +320,11 @@ export function CustomerPortal({
 
               <div className="space-y-3">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Heart className="w-4 h-4 text-black" />
+                  <Heart className="w-4 h-4 text-ink" />
                   Produits favoris ({favProducts.length})
                 </h2>
                 {favProducts.length === 0 ? (
-                  <p className="text-xs text-black">
+                  <p className="text-xs text-ink">
                     Ajoutez des soins et produits en favori depuis la Boutique.
                   </p>
                 ) : (
@@ -336,12 +336,12 @@ export function CustomerPortal({
                       ).publicPriceXof;
                       return (
                         <ElevatedCard key={prod.id} className="p-4 flex items-center gap-4">
-                          <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-white dark:bg-black">
+                          <div className="w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-surface">
                             <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <h3 className="font-bold text-sm truncate">{prod.name}</h3>
-                            <p className="font-mono font-semibold text-xs text-black">{formatXof(pub)}</p>
+                            <p className="font-mono font-semibold text-xs text-ink">{formatXof(pub)}</p>
                           </div>
                           <button
                             type="button"
@@ -349,7 +349,7 @@ export function CustomerPortal({
                               onUpdateDb(toggleFavoriteProduct(db, prod.id));
                               onNotify('Retiré des favoris.', 'info');
                             }}
-                            className="p-2 text-black cursor-pointer"
+                            className="p-2 text-ink cursor-pointer"
                             aria-label="Retirer des favoris"
                           >
                             <Heart className="w-4 h-4 fill-current" />
@@ -366,20 +366,20 @@ export function CustomerPortal({
           {section === 'loyalty' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <ElevatedCard className="p-6">
-                <Award className="w-6 h-6 text-black mb-3" />
-                <p className="text-xs text-black dark:text-white">Points fidélité cumulés</p>
+                <Award className="w-6 h-6 text-ink mb-3" />
+                <p className="text-xs text-ink">Points fidélité cumulés</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {clientProfile?.loyaltyPoints ?? 0} pts
                 </p>
               </ElevatedCard>
               <ElevatedCard className="p-6">
-                <p className="text-xs text-black dark:text-white">Visites enregistrées</p>
+                <p className="text-xs text-ink">Visites enregistrées</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {clientProfile?.totalVisits ?? 0}
                 </p>
               </ElevatedCard>
               <ElevatedCard className="p-6">
-                <p className="text-xs text-black dark:text-white">Dépenses cumulées</p>
+                <p className="text-xs text-ink">Dépenses cumulées</p>
                 <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
                   {formatXof(clientProfile?.totalSpentXof ?? 0)}
                 </p>
@@ -391,7 +391,7 @@ export function CustomerPortal({
             <div className="space-y-4">
               <div>
                 <h2 className="text-lg font-bold">Messagerie</h2>
-                <p className="text-xs text-black dark:text-white">
+                <p className="text-xs text-ink">
                   Discutez avec un salon partenaire ou avec l’équipe HairyCut.
                 </p>
               </div>
@@ -409,10 +409,10 @@ export function CustomerPortal({
           {section === 'profile' && (
             <ElevatedCard interactive={false} className="p-6 max-w-xl space-y-4">
               <div className="flex items-center gap-2.5">
-                <User className="w-5 h-5 text-black" />
+                <User className="w-5 h-5 text-ink" />
                 <div>
                   <h2 className="text-lg font-bold">Informations personnelles</h2>
-                  <p className="text-xs text-black dark:text-white">
+                  <p className="text-xs text-ink">
                     Pré-remplissent automatiquement vos réservations et commandes boutique.
                   </p>
                 </div>

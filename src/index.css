@@ -1,46 +1,166 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ==========================================================================
+   HAIRYCUT — DESIGN SYSTEM (P0 : fondations tokens & thèmes)
+   Direction : Premium Beauty Tech.
+   - Clair : fonds chauds légèrement mauves, texte prune profond.
+   - Sombre : fonds aubergine très foncés (jamais de noir pur généralisé),
+     conçu indépendamment du clair (pas d'inversion mécanique).
+   Les composants consomment les utilitaires sémantiques générés depuis
+   ces tokens (bg-canvas, bg-surface, text-ink, text-muted, border-line,
+   bg-primary, text-on-primary, bg-success-bg, …) — pas de couleurs codées
+   en dur dans les composants métier.
+   ========================================================================== */
+
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
 
-  --color-vercel-blue: #000000;
-  --color-vercel-blue-hover: #000000;
-  --color-vercel-cyan: #000000;
-  --color-vercel-black: #000000;
-  --color-vercel-canvas: #ffffff;
+/* Utilitaires Tailwind mappés sur les variables de thème (bascule via .dark) */
+@theme inline {
+  --color-canvas: var(--hc-canvas);
+  --color-surface: var(--hc-surface);
+  --color-surface-2: var(--hc-surface-2);
+  --color-surface-3: var(--hc-surface-3);
+  --color-ink: var(--hc-ink);
+  --color-muted: var(--hc-muted);
+  --color-faint: var(--hc-faint);
+  --color-line: var(--hc-border);
+  --color-linestrong: var(--hc-border-strong);
+  --color-primary: var(--hc-primary);
+  --color-primary-hover: var(--hc-primary-hover);
+  --color-primary-active: var(--hc-primary-active);
+  --color-on-primary: var(--hc-on-primary);
+  --color-secondary: var(--hc-secondary);
+  --color-accent: var(--hc-accent);
+  --color-mauve: var(--hc-mauve);
+  --color-gold: var(--hc-gold);
+  --color-sage: var(--hc-sage);
+  --color-success: var(--hc-success);
+  --color-success-bg: var(--hc-success-bg);
+  --color-danger: var(--hc-danger);
+  --color-danger-bg: var(--hc-danger-bg);
+  --color-warning: var(--hc-warning);
+  --color-warning-bg: var(--hc-warning-bg);
+  --color-info: var(--hc-info);
+  --color-info-bg: var(--hc-info-bg);
+  --color-focus: var(--hc-focus);
+  --color-night: var(--hc-night);
+  /* Alias historiques (anciens thèmes vercel-*) repointés sur la marque */
+  --color-vercel-blue: var(--hc-primary);
+  --color-vercel-blue-hover: var(--hc-primary-hover);
+  --color-vercel-cyan: var(--hc-accent);
+  --color-vercel-black: var(--hc-ink);
+  --color-vercel-canvas: var(--hc-canvas);
 }
 
 :root {
-  --hc-canvas: #ffffff;
+  color-scheme: light;
+
+  /* Fonds chauds légèrement mauves */
+  --hc-canvas: #fbf5f8;
   --hc-surface: #ffffff;
-  --hc-subtle: #ffffff;
-  --hc-ink: #000000;
-  --hc-muted: #000000;
-  --hc-border: #000000;
-  --hc-border-strong: #000000;
-  --hc-accent: #000000;
-  --hc-shadow-card: 0 1px 0 rgba(0, 0, 0, 0.08), 0 6px 16px -4px rgba(0, 0, 0, 0.12), 0 16px 32px -12px rgba(0, 0, 0, 0.16);
-  --hc-shadow-card-hover: 0 2px 0 rgba(0, 0, 0, 0.1), 0 12px 26px -6px rgba(0, 0, 0, 0.18), 0 26px 52px -14px rgba(0, 0, 0, 0.22);
-  --hc-shadow-btn: 0 1px 0 rgba(0, 0, 0, 0.18), 0 4px 12px -2px rgba(0, 0, 0, 0.22);
-  --hc-shadow-modal: 0 24px 64px -12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.12);
+  --hc-surface-2: #f6ecf2;
+  --hc-surface-3: #ffffff;
+
+  /* Texte prune profond (contrastes WCAG AA vérifiés sur les fonds ci-dessus) */
+  --hc-ink: #2e1830;
+  --hc-muted: #6b4a68;
+  --hc-faint: #7d5c7a;
+
+  /* Bordures mauves */
+  --hc-border: #e7cfdf;
+  --hc-border-strong: #c69db8;
+
+  /* Marque — aubergine dominante */
+  --hc-primary: #5b2a55;
+  --hc-primary-hover: #4a2145;
+  --hc-primary-active: #3d1b39;
+  --hc-on-primary: #ffffff;
+  --hc-secondary: #3e7c78;
+  --hc-accent: #5b2a55;
+  --hc-mauve: #d9a6cf;
+  --hc-gold: #d6a85f;
+  --hc-sage: #3e7c78;
+  --hc-focus: #5b2a55;
+  --hc-night: #1c0f1d;
+
+  /* États fonctionnels (texte AA + fond teinté assorti) */
+  --hc-success: #2f6b66;
+  --hc-success-bg: #e1f0ed;
+  --hc-danger: #b3261e;
+  --hc-danger-bg: #fdecea;
+  --hc-warning: #85601b;
+  --hc-warning-bg: #fbf1de;
+  --hc-info: #46589e;
+  --hc-info-bg: #eaedf9;
+
+  /* Graphiques : revenus / réservations / ventes / clients / annulations */
+  --hc-chart-revenue: #5b2a55;
+  --hc-chart-booking: #c98bb8;
+  --hc-chart-sales: #d6a85f;
+  --hc-chart-customers: #3e7c78;
+  --hc-chart-cancel: #b3261e;
+
+  /* Ombres teintées prune (jamais de gris neutre) */
+  --hc-shadow-card: 0 1px 2px rgba(46, 24, 48, 0.06), 0 8px 24px -8px rgba(46, 24, 48, 0.12);
+  --hc-shadow-card-hover: 0 2px 4px rgba(46, 24, 48, 0.08), 0 16px 36px -10px rgba(46, 24, 48, 0.18);
+  --hc-shadow-btn: 0 1px 2px rgba(46, 24, 48, 0.18), 0 4px 12px -4px rgba(46, 24, 48, 0.22);
+  --hc-shadow-modal: 0 24px 64px -12px rgba(46, 24, 48, 0.28), 0 0 0 1px rgba(91, 42, 85, 0.08);
 }
 
 .dark {
-  --hc-canvas: #000000;
-  --hc-surface: #000000;
-  --hc-subtle: #000000;
-  --hc-ink: #ffffff;
-  --hc-muted: #ffffff;
-  --hc-border: #ffffff;
-  --hc-border-strong: #ffffff;
-  --hc-accent: #ffffff;
-  --hc-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 8px 20px -4px rgba(0, 0, 0, 0.85), 0 18px 40px -10px rgba(0, 0, 0, 0.9);
-  --hc-shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 14px 30px -6px rgba(0, 0, 0, 0.92), 0 28px 56px -12px rgba(0, 112, 243, 0.22);
-  --hc-shadow-btn: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 18px -2px rgba(0, 0, 0, 0.8);
-  --hc-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color-scheme: dark;
+
+  /* Fonds aubergine très foncés — conçus pour le sombre, pas inversés */
+  --hc-canvas: #190b18;
+  --hc-surface: #251424;
+  --hc-surface-2: #2f1b2e;
+  --hc-surface-3: #3b233a;
+
+  /* Texte clair chaud (contrastes AA sur les surfaces ci-dessus) */
+  --hc-ink: #f7edf4;
+  --hc-muted: #cfa9c8;
+  --hc-faint: #ab83a6;
+
+  --hc-border: #4a2c47;
+  --hc-border-strong: #6e4468;
+
+  /* Primaire éclairci pour rester "aubergine" sur fond sombre (texte blanc AA) */
+  --hc-primary: #8a4b84;
+  --hc-primary-hover: #9c5b97;
+  --hc-primary-active: #7a3f75;
+  --hc-on-primary: #ffffff;
+  --hc-secondary: #3e7c78;
+  --hc-accent: #d9a6cf;
+  --hc-mauve: #d9a6cf;
+  --hc-gold: #d6a85f;
+  --hc-sage: #6fb3ac;
+  --hc-focus: #d9a6cf;
+  --hc-night: #120813;
+
+  --hc-success: #7fc4bc;
+  --hc-success-bg: #1c3330;
+  --hc-danger: #ff9a94;
+  --hc-danger-bg: #3a1d20;
+  --hc-warning: #ebc07e;
+  --hc-warning-bg: #3a2e12;
+  --hc-info: #a9bcf5;
+  --hc-info-bg: #232a45;
+
+  --hc-chart-revenue: #b97fae;
+  --hc-chart-booking: #d9a6cf;
+  --hc-chart-sales: #d6a85f;
+  --hc-chart-customers: #6fb3ac;
+  --hc-chart-cancel: #e5736b;
+
+  --hc-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+  --hc-shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 18px 40px -12px rgba(0, 0, 0, 0.85);
+  --hc-shadow-btn: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 6px 18px -6px rgba(0, 0, 0, 0.8);
+  --hc-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(217, 166, 207, 0.16);
 }
 
 @layer base {
@@ -49,6 +169,8 @@
     background-color: var(--hc-canvas);
     color: var(--hc-ink);
     scroll-behavior: smooth;
+    scrollbar-width: thin;
+    scrollbar-color: var(--hc-border-strong) transparent;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -57,12 +179,24 @@
   }
 
   button, a, select, input, textarea {
-    outline-color: var(--hc-accent);
+    outline-color: var(--hc-focus);
+  }
+
+  /* Filet de sécurité accessibilité : focus visible au clavier partout */
+  :focus-visible {
+    outline: 2px solid var(--hc-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--hc-primary);
+    color: var(--hc-on-primary);
   }
 }
 
 .hc-elevated {
   background-color: var(--hc-surface);
+  color: var(--hc-ink);
   border: 1.5px solid var(--hc-border);
   box-shadow: var(--hc-shadow-card);
   transition: box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -80,27 +214,48 @@
 }
 
 .hc-modal-shadow {
-  background-color: var(--hc-surface);
+  background-color: var(--hc-surface-3);
+  color: var(--hc-ink);
   border: 1.5px solid var(--hc-border-strong);
   box-shadow: var(--hc-shadow-modal);
 }
 
+/* Panneau éditorial nuit : toujours sombre quel que soit le thème actif.
+   Déclarée après .hc-elevated pour l'emporter à spécificité égale
+   (les deux sont hors @layer, donc au-dessus des utilitaires Tailwind). */
+.hc-night-panel {
+  background-color: var(--hc-night);
+  color: var(--hc-on-primary);
+  border-color: var(--hc-night);
+}
+
 .hc-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(91, 42, 85, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(91, 42, 85, 0.05) 1px, transparent 1px);
   background-size: 36px 36px;
 }
 
 .dark .hc-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+    linear-gradient(to right, rgba(217, 166, 207, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(217, 166, 207, 0.07) 1px, transparent 1px);
   background-size: 36px 36px;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {

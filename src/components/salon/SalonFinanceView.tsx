@@ -222,13 +222,13 @@ export function SalonFinanceView({
           <ElevatedCard interactive={false} className="lg:col-span-6 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Session de caisse du jour</h3>
-              <span className="text-xs font-semibold text-black">
+              <span className="text-xs font-semibold text-ink">
                 {openSession ? 'Ouverte' : 'Fermée'}
               </span>
             </div>
             {!openSession ? (
               <div className="space-y-4">
-                <p className="text-sm text-black dark:text-white">
+                <p className="text-sm text-ink">
                   Ouvrez une session de caisse en déclarant le fond de caisse initial.
                 </p>
                 <div>
@@ -249,24 +249,24 @@ export function SalonFinanceView({
               </div>
             ) : (
               <form onSubmit={handleCloseCash} className="space-y-4">
-                <div className="space-y-2 p-4 rounded-xl bg-white dark:bg-black text-sm">
+                <div className="space-y-2 p-4 rounded-xl bg-surface text-sm">
                   <div className="flex justify-between">
-                    <span className="text-black dark:text-white">Fond d’ouverture</span>
+                    <span className="text-ink">Fond d’ouverture</span>
                     <span className="font-mono tabular-nums">{formatXof(todayStats.opening)}</span>
                   </div>
-                  <div className="flex justify-between text-black">
+                  <div className="flex justify-between text-ink">
                     <span>Entrées espèces</span>
                     <span className="font-mono tabular-nums">+{formatXof(todayStats.cashIn)}</span>
                   </div>
-                  <div className="flex justify-between text-black">
+                  <div className="flex justify-between text-ink">
                     <span>Dépenses espèces</span>
                     <span className="font-mono tabular-nums">-{formatXof(todayStats.cashExpenses)}</span>
                   </div>
-                  <div className="flex justify-between text-black">
+                  <div className="flex justify-between text-ink">
                     <span>Remboursements espèces</span>
                     <span className="font-mono tabular-nums">-{formatXof(todayStats.cashRefunds)}</span>
                   </div>
-                  <div className="pt-2 border-t border-black dark:border-white flex justify-between font-bold text-base">
+                  <div className="pt-2 border-t border-line flex justify-between font-bold text-base">
                     <span>Solde théorique</span>
                     <span className="font-mono tabular-nums">{formatXof(todayStats.theoretical)}</span>
                   </div>
@@ -281,7 +281,7 @@ export function SalonFinanceView({
                     onChange={(e) => setActualCashCount(Number(e.target.value) || 0)}
                     className={INPUT_CLASS}
                   />
-                  <p className="mt-1 text-xs font-mono tabular-nums text-black dark:text-white">
+                  <p className="mt-1 text-xs font-mono tabular-nums text-ink">
                     Écart calculé : {formatXof(actualCashCount - todayStats.theoretical)}
                   </p>
                 </div>
@@ -308,29 +308,29 @@ export function SalonFinanceView({
               {closings.map((c) => (
                 <div
                   key={c.id}
-                  className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-sm"
+                  className="p-4 rounded-xl bg-surface border border-line text-sm"
                 >
-                  <div className="flex justify-between text-xs text-black dark:text-white">
+                  <div className="flex justify-between text-xs text-ink">
                     <span>{formatDateTimeFr(c.closedAt)}</span>
                     <span>{c.operatorName}</span>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
                     <div>
-                      <p className="text-black">Théorique</p>
+                      <p className="text-ink">Théorique</p>
                       <p className="font-bold">{formatXof(c.theoreticalBalanceXof)}</p>
                     </div>
                     <div>
-                      <p className="text-black">Réel</p>
+                      <p className="text-ink">Réel</p>
                       <p className="font-bold">{formatXof(c.actualBalanceXof)}</p>
                     </div>
                     <div>
-                      <p className="text-black">Écart</p>
-                      <p className={`font-bold ${c.varianceXof === 0 ? 'text-black' : 'text-black'}`}>
+                      <p className="text-ink">Écart</p>
+                      <p className={`font-bold tabular-nums ${c.varianceXof === 0 ? 'text-success' : 'text-danger'}`}>
                         {formatXof(c.varianceXof)}
                       </p>
                     </div>
                   </div>
-                  {c.notes && <p className="mt-2 text-xs text-black dark:text-white">{c.notes}</p>}
+                  {c.notes && <p className="mt-2 text-xs text-ink">{c.notes}</p>}
                 </div>
               ))}
             </div>
@@ -341,8 +341,8 @@ export function SalonFinanceView({
       {subTab === 'expenses' && (
         <ElevatedCard interactive={false} className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Date</th>
                   <th className="px-5 py-3 font-semibold">Catégorie</th>
@@ -351,13 +351,13 @@ export function SalonFinanceView({
                   <th className="px-5 py-3 font-semibold text-right">Montant</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black dark:divide-white">
+              <tbody className="divide-y divide-line">
                 {expenses.map((ex) => (
-                  <tr key={ex.id} className="hover:bg-white/60 dark:hover:bg-black/60">
+                  <tr key={ex.id} className="hover:bg-surface-2">
                     <td className="px-5 py-3 font-mono text-xs">{ex.date}</td>
                     <td className="px-5 py-3 text-xs">{ex.category}</td>
                     <td className="px-5 py-3 font-medium">{ex.label}</td>
-                    <td className="px-5 py-3 text-xs text-black dark:text-white">{ex.paymentMethod}</td>
+                    <td className="px-5 py-3 text-xs text-ink">{ex.paymentMethod}</td>
                     <td className="px-5 py-3 font-mono font-bold tabular-nums text-right">
                       {formatXof(ex.amountXof)}
                     </td>
@@ -372,8 +372,8 @@ export function SalonFinanceView({
       {subTab === 'commissions' && (
         <ElevatedCard interactive={false} className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-white dark:bg-black text-left text-xs text-black dark:text-white border-b border-black dark:border-white">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Ticket</th>
                   <th className="px-5 py-3 font-semibold">Coiffeur</th>
@@ -383,15 +383,15 @@ export function SalonFinanceView({
                   <th className="px-5 py-3 font-semibold text-right">Commission</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black dark:divide-white">
+              <tbody className="divide-y divide-line">
                 {commissions.map((c) => (
-                  <tr key={c.id} className="hover:bg-white/60 dark:hover:bg-black/60">
+                  <tr key={c.id} className="hover:bg-surface-2">
                     <td className="px-5 py-3 font-mono text-xs font-semibold">{c.ticketReference}</td>
                     <td className="px-5 py-3 font-medium">{c.stylistName}</td>
                     <td className="px-5 py-3 text-xs">{c.kind === 'service' ? 'Prestation' : 'Produit'}</td>
                     <td className="px-5 py-3 font-mono tabular-nums text-right">{formatXof(c.baseAmountXof)}</td>
                     <td className="px-5 py-3 font-mono tabular-nums text-right">{c.ratePercent}%</td>
-                    <td className="px-5 py-3 font-mono font-bold tabular-nums text-right text-black">
+                    <td className="px-5 py-3 font-mono font-bold tabular-nums text-right text-ink">
                       {formatXof(c.commissionXof)}
                     </td>
                   </tr>

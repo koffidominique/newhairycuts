@@ -195,7 +195,7 @@ export function QueueWidget({
 
   return (
     <div className="mt-10">
-      <h2 className="text-xl font-bold text-black dark:text-white mb-5 flex items-center gap-2">
+      <h2 className="text-xl font-bold text-ink mb-5 flex items-center gap-2">
         <Users className="w-5 h-5" />
         File d’attente en direct — {establishmentName}
       </h2>
@@ -203,7 +203,7 @@ export function QueueWidget({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {/* Tableau public : numéros appelés (aucune donnée personnelle) */}
         <ElevatedCard interactive={false} className="p-5">
-          <p className="text-xs font-bold uppercase tracking-wide text-black flex items-center gap-1.5">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink flex items-center gap-1.5">
             <BellRing className="w-3.5 h-3.5" /> Numéros appelés maintenant
           </p>
           {board && board.nowServing.length > 0 ? (
@@ -211,7 +211,7 @@ export function QueueWidget({
               {board.nowServing.map((n) => (
                 <span
                   key={n.label}
-                  className="inline-flex flex-col items-center px-4 py-2 rounded-2xl bg-black text-white dark:bg-white dark:text-black"
+                  className="inline-flex flex-col items-center px-4 py-2 rounded-2xl bg-primary text-on-primary"
                 >
                   <span className="text-xl font-extrabold tabular-nums leading-none">{n.label}</span>
                   {(n.seatLabel || n.stylistName) && (
@@ -223,9 +223,9 @@ export function QueueWidget({
               ))}
             </div>
           ) : (
-            <p className="text-sm text-black mt-3">Aucun appel en cours pour le moment.</p>
+            <p className="text-sm text-ink mt-3">Aucun appel en cours pour le moment.</p>
           )}
-          <div className="mt-4 pt-3 border-t border-black dark:border-white flex flex-wrap gap-x-6 gap-y-1 text-xs text-black dark:text-white">
+          <div className="mt-4 pt-3 border-t border-line flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink">
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5" /> {board?.waitingCount ?? '—'} en attente
             </span>
@@ -242,12 +242,12 @@ export function QueueWidget({
         {/* Mon ticket / prise de numéro */}
         {myTicket && stored ? (
           <ElevatedCard interactive={false} className="p-5 text-center">
-            <p className="text-xs font-bold uppercase tracking-wide text-black">Votre numéro</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ink">Votre numéro</p>
             <p className="text-5xl font-black tabular-nums mt-2">{myTicket.label}</p>
             {terminalInfo ? (
               <>
                 <p className="mt-3 text-sm font-bold">{terminalInfo.title}</p>
-                <p className="text-xs text-black mt-1">{terminalInfo.detail}</p>
+                <p className="text-xs text-ink mt-1">{terminalInfo.detail}</p>
                 <MotionButton
                   variant="secondary"
                   size="sm"
@@ -267,13 +267,13 @@ export function QueueWidget({
               </>
             ) : myTicket.status === 'CALLED' ? (
               <>
-                <p className="mt-3 text-sm font-bold text-black">C’est à vous !</p>
-                <p className="text-xs text-black mt-1">Présentez-vous à l’accueil, votre numéro est appelé.</p>
+                <p className="mt-3 text-sm font-bold text-ink">C’est à vous !</p>
+                <p className="text-xs text-ink mt-1">Présentez-vous à l’accueil, votre numéro est appelé.</p>
               </>
             ) : myTicket.status === 'IN_SERVICE' ? (
               <>
                 <p className="mt-3 text-sm font-bold">Vous êtes pris en charge</p>
-                <p className="text-xs text-black mt-1">Bonne séance chez {establishmentName}.</p>
+                <p className="text-xs text-ink mt-1">Bonne séance chez {establishmentName}.</p>
               </>
             ) : (
               <>
@@ -284,11 +284,11 @@ export function QueueWidget({
                     : ' · vous êtes le prochain'}
                 </p>
                 {myTicket.estimatedWaitMinutes != null && (
-                  <p className="text-xs text-black mt-1">
+                  <p className="text-xs text-ink mt-1">
                     Attente estimée : ≈ {formatMinutes(myTicket.estimatedWaitMinutes)}
                   </p>
                 )}
-                <p className="text-[11px] text-black mt-2">
+                <p className="text-[11px] text-ink mt-2">
                   Gardez cette page ouverte : votre rang se met à jour tout seul.
                 </p>
                 <MotionButton
@@ -308,7 +308,7 @@ export function QueueWidget({
             <p className="text-sm font-bold flex items-center gap-2">
               <Ticket className="w-4 h-4" /> Prendre un numéro en ligne
             </p>
-            <p className="text-xs text-black mt-1">
+            <p className="text-xs text-ink mt-1">
               Réservez votre place dans la file avant d’arriver au salon : votre numéro (préfixe B) vous attend, et vous suivez votre rang ici même.
             </p>
             <form onSubmit={handleTakeTicket} className="mt-3 space-y-2.5">

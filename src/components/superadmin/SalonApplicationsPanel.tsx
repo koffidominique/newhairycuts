@@ -46,13 +46,13 @@ type StatusFilter = 'ALL' | SalonApplicationStatus;
 type DecisionAction = 'start-review' | 'request-information' | 'approve' | 'reject' | 'suspend';
 
 const STATUS_BADGE_CLASSES: Record<SalonApplicationStatus, string> = {
-  DRAFT: 'bg-white text-black dark:bg-black dark:text-white',
-  PENDING_REVIEW: 'bg-white text-black dark:bg-black dark:text-white',
-  UNDER_REVIEW: 'bg-white text-black dark:bg-black dark:text-white',
-  INFORMATION_REQUESTED: 'bg-white text-black dark:bg-black dark:text-white',
-  APPROVED: 'bg-white text-black dark:bg-black dark:text-white',
-  REJECTED: 'bg-white text-black dark:bg-black dark:text-white',
-  SUSPENDED: 'bg-white text-black dark:bg-black dark:text-white',
+  DRAFT: 'bg-surface-2 text-muted',
+  PENDING_REVIEW: 'bg-warning-bg text-warning',
+  UNDER_REVIEW: 'bg-info-bg text-info',
+  INFORMATION_REQUESTED: 'bg-warning-bg text-warning',
+  APPROVED: 'bg-success-bg text-success',
+  REJECTED: 'bg-danger-bg text-danger',
+  SUSPENDED: 'bg-surface-2 text-danger',
 };
 
 function StatusBadge({ status }: { status: SalonApplicationStatus }) {
@@ -76,7 +76,7 @@ function DetailField({
 }) {
   return (
     <div>
-      <p className="text-[11px] font-medium text-black flex items-center gap-1.5">
+      <p className="text-[11px] font-medium text-ink flex items-center gap-1.5">
         {icon}
         {label}
       </p>
@@ -246,10 +246,10 @@ export function SalonApplicationsPanel({
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-bold flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-black" />
+              <Building2 className="w-5 h-5 text-ink" />
               Demandes d’inscription salon
             </h2>
-            <p className="mt-1 text-sm text-black dark:text-white leading-relaxed max-w-2xl">
+            <p className="mt-1 text-sm text-ink leading-relaxed max-w-2xl">
               Validez uniquement l’engagement initial du salon. Après approbation, le propriétaire
               configure librement ses services, prix, équipe et horaires — sans validation au
               quotidien. Toute décision est historisée ci-dessous.
@@ -274,7 +274,7 @@ export function SalonApplicationsPanel({
             layoutId="salon-applications-filter"
           />
           <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-black pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink pointer-events-none" />
             <input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -287,32 +287,32 @@ export function SalonApplicationsPanel({
       </ElevatedCard>
 
       {error && (
-        <div className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-sm text-black dark:text-white">
+        <div className="p-4 rounded-xl bg-surface border border-line text-sm text-ink">
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[400px_1fr] gap-5 items-start">
         <ElevatedCard interactive={false} className="overflow-hidden">
-          <div className="px-4 py-3 border-b border-black dark:border-white flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-line flex items-center justify-between">
             <h3 className="text-sm font-bold">File de validation</h3>
-            <span className="text-xs text-black font-mono tabular-nums">
+            <span className="text-xs text-ink font-mono tabular-nums">
               {loading ? '…' : `${applications.length} demande(s)`}
             </span>
           </div>
           {loading ? (
-            <div className="p-8 flex flex-col items-center gap-3 text-sm text-black">
+            <div className="p-8 flex flex-col items-center gap-3 text-sm text-ink">
               <Loader2 className="w-6 h-6 animate-spin" />
               Chargement des demandes…
             </div>
           ) : applications.length === 0 ? (
-            <div className="p-8 text-center text-sm text-black">
+            <div className="p-8 text-center text-sm text-ink">
               Aucune demande pour ce filtre.
               <br />
               Les nouvelles inscriptions salon apparaîtront ici dès leur soumission.
             </div>
           ) : (
-            <div className="divide-y divide-black dark:divide-white max-h-[720px] overflow-y-auto">
+            <div className="divide-y divide-line max-h-[720px] overflow-y-auto">
               {applications.map((app) => {
                 const isSelected = selected?.id === app.id;
                 return (
@@ -322,8 +322,8 @@ export function SalonApplicationsPanel({
                     onClick={() => void handleSelect(app.id)}
                     className={`w-full text-left px-4 py-3.5 cursor-pointer transition-colors ${
                       isSelected
-                        ? 'bg-black/5 dark:bg-black/10'
-                        : 'hover:bg-black/5 dark:hover:bg-white/10'
+                        ? 'bg-surface-2'
+                        : 'hover:bg-surface-2'
                     }`}
                     aria-current={isSelected ? 'true' : undefined}
                   >
@@ -331,17 +331,17 @@ export function SalonApplicationsPanel({
                       <span className="font-semibold text-sm leading-snug">{app.salonName}</span>
                       <StatusBadge status={app.status} />
                     </div>
-                    <p className="mt-0.5 text-xs text-black dark:text-white truncate">
+                    <p className="mt-0.5 text-xs text-ink truncate">
                       {app.organizationName}
                     </p>
-                    <p className="mt-1 text-xs text-black flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <p className="mt-1 text-xs text-ink flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span>{app.ownerFullName}</span>
                       <span>·</span>
                       <span>
                         {[app.commune, app.quartier, app.city].filter(Boolean).join(', ')}
                       </span>
                     </p>
-                    <p className="mt-1 text-[11px] text-black flex items-center gap-1">
+                    <p className="mt-1 text-[11px] text-ink flex items-center gap-1">
                       <Clock className="w-3 h-3" />
                       Soumise le {formatDateTimeFr(app.submittedAt)}
                     </p>
@@ -354,7 +354,7 @@ export function SalonApplicationsPanel({
 
         <div className="space-y-5 min-w-0">
           {!selected ? (
-            <ElevatedCard interactive={false} className="p-8 text-center text-sm text-black">
+            <ElevatedCard interactive={false} className="p-8 text-center text-sm text-ink">
               Sélectionnez une demande dans la file de validation pour consulter le dossier complet,
               son historique et prendre une décision.
             </ElevatedCard>
@@ -364,10 +364,10 @@ export function SalonApplicationsPanel({
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="text-lg font-bold leading-snug">{selected.salonName}</h3>
-                    <p className="text-sm text-black dark:text-white">
+                    <p className="text-sm text-ink">
                       {selected.organizationName}
                     </p>
-                    <p className="mt-1 text-xs text-black">
+                    <p className="mt-1 text-xs text-ink">
                       Demande <span className="font-mono">{selected.id}</span> · soumise le{' '}
                       {formatDateTimeFr(selected.submittedAt)}
                     </p>
@@ -376,13 +376,13 @@ export function SalonApplicationsPanel({
                 </div>
 
                 {detailLoading && (
-                  <p className="text-xs text-black flex items-center gap-2">
+                  <p className="text-xs text-ink flex items-center gap-2">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" /> Chargement du détail…
                   </p>
                 )}
 
                 {selected.status === 'APPROVED' && (
-                  <div className="p-4 rounded-xl bg-white dark:bg-black/40 border border-black dark:border-white text-sm text-black dark:text-white">
+                  <div className="p-4 rounded-xl bg-surface border border-line text-sm text-ink">
                     <strong>Salon approuvé.</strong> Organisation en essai gratuit 14 jours, salon
                     non publié tant que le propriétaire n’a pas terminé son onboarding 3 étapes.
                     {selected.establishmentId && (
@@ -393,7 +393,7 @@ export function SalonApplicationsPanel({
                   </div>
                 )}
                 {selected.decisionReason && selected.status !== 'APPROVED' && (
-                  <div className="p-4 rounded-xl bg-white dark:bg-black/40 border border-black dark:border-white text-sm text-black dark:text-white">
+                  <div className="p-4 rounded-xl bg-surface border border-line text-sm text-ink">
                     <strong>Dernière décision :</strong> {selected.decisionReason}
                     {selected.reviewedBy && (
                       <span className="block mt-0.5 text-xs">
@@ -412,12 +412,12 @@ export function SalonApplicationsPanel({
                     {selected.organizationName}
                   </DetailField>
                   <DetailField icon={<Mail className="w-3.5 h-3.5" />} label="Email">
-                    <a className="text-black hover:underline" href={`mailto:${selected.email}`}>
+                    <a className="text-ink hover:underline" href={`mailto:${selected.email}`}>
                       {selected.email}
                     </a>
                   </DetailField>
                   <DetailField icon={<Phone className="w-3.5 h-3.5" />} label="Téléphone">
-                    <a className="text-black hover:underline" href={`tel:${selected.phone.replace(/\s/g, '')}`}>
+                    <a className="text-ink hover:underline" href={`tel:${selected.phone.replace(/\s/g, '')}`}>
                       {selected.phone}
                     </a>
                   </DetailField>
@@ -433,14 +433,14 @@ export function SalonApplicationsPanel({
 
                 {selected.description && (
                   <div>
-                    <p className="text-[11px] font-medium text-black">Description initiale</p>
+                    <p className="text-[11px] font-medium text-ink">Description initiale</p>
                     <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap">
                       {selected.description}
                     </p>
                   </div>
                 )}
 
-                <p className="text-[11px] text-black font-mono">
+                <p className="text-[11px] text-ink font-mono">
                   CGU acceptées le {formatDateTimeFr(selected.termsAcceptedAt)} · Confidentialité
                   acceptée le {formatDateTimeFr(selected.privacyAcceptedAt)}
                 </p>
@@ -463,13 +463,13 @@ export function SalonApplicationsPanel({
                 </div>
 
                 {confirmAction && (
-                  <div className="p-4 rounded-xl bg-white dark:bg-black border border-black dark:border-white text-sm">
-                    <p className="font-semibold text-black dark:text-white">
+                  <div className="p-4 rounded-xl bg-surface border border-line text-sm">
+                    <p className="font-semibold text-ink">
                       Confirmer{' '}
                       {confirmAction === 'reject' ? 'le rejet' : 'la suspension'} de{' '}
                       {selected.salonName} ?
                     </p>
-                    <p className="mt-1 text-xs text-black dark:text-white">
+                    <p className="mt-1 text-xs text-ink">
                       Décision historisée et notifiée au propriétaire dans l’application.
                       {confirmAction === 'reject'
                         ? ' Le propriétaire pourra corriger puis resoumettre son dossier.'
@@ -568,7 +568,7 @@ export function SalonApplicationsPanel({
                 </div>
                 {((canGoTo('REJECTED') && !noteValid) ||
                   (canGoTo('INFORMATION_REQUESTED') && !noteValid)) && (
-                  <p className="text-[11px] text-black">
+                  <p className="text-[11px] text-ink">
                     Saisissez un motif d’au moins 3 caractères pour rejeter ou demander des
                     informations complémentaires.
                   </p>
@@ -577,11 +577,11 @@ export function SalonApplicationsPanel({
 
               <ElevatedCard interactive={false} className="p-6">
                 <h3 className="text-sm font-bold flex items-center gap-2 mb-4">
-                  <History className="w-4 h-4 text-black" />
+                  <History className="w-4 h-4 text-ink" />
                   Historique des validations
                 </h3>
                 {!detail || detail.events.length === 0 ? (
-                  <p className="text-sm text-black">
+                  <p className="text-sm text-ink">
                     {detailLoading ? 'Chargement…' : 'Aucun événement enregistré.'}
                   </p>
                 ) : (
@@ -589,19 +589,19 @@ export function SalonApplicationsPanel({
                     {detail.events.map((evt) => (
                       <div key={evt.id} className="flex gap-3">
                         <div className="flex flex-col items-center">
-                          <span className="w-2.5 h-2.5 rounded-full bg-black dark:bg-white mt-1.5 shrink-0" />
-                          <span className="w-px flex-1 bg-white dark:bg-black" />
+                          <span className="w-2.5 h-2.5 rounded-full bg-primary mt-1.5 shrink-0" />
+                          <span className="w-px flex-1 bg-line" />
                         </div>
                         <div className="pb-5 min-w-0">
                           <p className="text-sm font-semibold">
                             {evt.fromStatus ? `${evt.fromStatus} → ` : ''}
                             {evt.toStatus}
-                            <span className="ml-2 font-normal text-xs text-black">
+                            <span className="ml-2 font-normal text-xs text-ink">
                               {evt.actorRole} · {formatDateTimeFr(evt.createdAt)}
                             </span>
                           </p>
                           {evt.note && (
-                            <p className="mt-0.5 text-sm text-black dark:text-white leading-relaxed">
+                            <p className="mt-0.5 text-sm text-ink leading-relaxed">
                               {evt.note}
                             </p>
                           )}

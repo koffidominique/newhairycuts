@@ -34,13 +34,13 @@ import {
 import { formatDateTimeFr } from '../../utils/format';
 
 const STATUS_BADGE_CLASSES: Record<SalonApplicationStatus, string> = {
-  DRAFT: 'bg-white text-black dark:bg-black dark:text-white',
-  PENDING_REVIEW: 'bg-white text-black dark:bg-black dark:text-white',
-  UNDER_REVIEW: 'bg-white text-black dark:bg-black dark:text-white',
-  INFORMATION_REQUESTED: 'bg-white text-black dark:bg-black dark:text-white',
-  APPROVED: 'bg-white text-black dark:bg-black dark:text-white',
-  REJECTED: 'bg-white text-black dark:bg-black dark:text-white',
-  SUSPENDED: 'bg-white text-black dark:text-white',
+  DRAFT: 'bg-surface text-ink',
+  PENDING_REVIEW: 'bg-surface text-ink',
+  UNDER_REVIEW: 'bg-surface text-ink',
+  INFORMATION_REQUESTED: 'bg-surface text-ink',
+  APPROVED: 'bg-surface text-ink',
+  REJECTED: 'bg-surface text-ink',
+  SUSPENDED: 'bg-surface text-ink',
 };
 
 function StatusBadge({ status }: { status: SalonApplicationStatus }) {
@@ -281,7 +281,7 @@ export function UserAccountModal({
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
                 {busy ? 'Connexion…' : 'Se connecter'}
               </MotionButton>
-              <p className="text-[11px] leading-relaxed text-black dark:text-white">
+              <p className="text-[11px] leading-relaxed text-ink">
                 Vous êtes propriétaire ? Connectez-vous avec l’email et le mot de passe de votre
                 demande salon : après approbation par le Webmaster, votre tableau de bord s’ouvre
                 directement.
@@ -330,8 +330,8 @@ export function UserAccountModal({
             </form>
           )}
 
-          <div className="pt-1 border-t border-black dark:border-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-xs text-black">Pas encore de salon sur HairyCut ?</p>
+          <div className="pt-1 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-xs text-ink">Pas encore de salon sur HairyCut ?</p>
             <MotionButton
               type="button"
               variant="secondary"
@@ -373,10 +373,10 @@ export function UserAccountModal({
           <div>
             <div className="flex items-center justify-between mb-2">
               <h4 className="text-sm font-bold">Mes demandes salon</h4>
-              {appsLoading && <Loader2 className="w-4 h-4 animate-spin text-black" />}
+              {appsLoading && <Loader2 className="w-4 h-4 animate-spin text-ink" />}
             </div>
             {applications.length === 0 ? (
-              <p className="text-sm text-black leading-relaxed">
+              <p className="text-sm text-ink leading-relaxed">
                 Aucune demande associée à ce compte.
                 {activeMemberships.length === 0
                   ? ' Si vous souhaitez ouvrir un salon, lancez une inscription ci-dessous.'
@@ -387,12 +387,12 @@ export function UserAccountModal({
                 {applications.map((app) => (
                   <div
                     key={app.id}
-                    className="p-4 rounded-xl border border-black dark:border-white bg-white dark:bg-black space-y-2"
+                    className="p-4 rounded-xl border border-line bg-surface space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold truncate">{app.salonName}</p>
-                        <p className="text-xs text-black truncate">
+                        <p className="text-xs text-ink truncate">
                           {[app.commune, app.quartier, app.city].filter(Boolean).join(', ')} · soumise
                           le {formatDateTimeFr(app.submittedAt)}
                         </p>
@@ -400,17 +400,17 @@ export function UserAccountModal({
                       <StatusBadge status={app.status} />
                     </div>
                     {app.decisionReason && app.status !== 'APPROVED' && (
-                      <p className="text-xs leading-relaxed p-2.5 rounded-lg bg-white dark:bg-black/40 text-black dark:text-white">
+                      <p className="text-xs leading-relaxed p-2.5 rounded-lg bg-surface text-ink">
                         <strong>Motif du Webmaster :</strong> {app.decisionReason}
                       </p>
                     )}
                     {app.status === 'APPROVED' ? (
-                      <p className="text-xs leading-relaxed text-black dark:text-white">
+                      <p className="text-xs leading-relaxed text-ink">
                         Salon approuvé : connectez-vous à l’espace Pro pour terminer la
                         configuration en 3 étapes et publier votre salon.
                       </p>
                     ) : app.status === 'PENDING_REVIEW' || app.status === 'UNDER_REVIEW' ? (
-                      <p className="text-xs leading-relaxed text-black">
+                      <p className="text-xs leading-relaxed text-ink">
                         Votre dossier est en cours de validation. Le tableau de bord s’ouvrira dès
                         l’approbation.
                       </p>
@@ -444,7 +444,7 @@ export function UserAccountModal({
           {resubmitTarget && (
             <form
               onSubmit={handleResubmit}
-              className="p-4 rounded-xl border border-black/40 bg-black/5 dark:bg-black/10 space-y-3"
+              className="p-4 rounded-xl border border-line/40 bg-surface-2 space-y-3"
             >
               <h5 className="text-sm font-bold">
                 Corriger — {resubmitTarget.salonName}
