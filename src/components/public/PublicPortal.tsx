@@ -34,6 +34,7 @@ import type {
   SalonAudience,
 } from '../../types/domain';
 import { formatXof, generateId, todayIsoDate } from '../../utils/format';
+import { FEATURE_LABELS, resolvePlanFeatures } from '../../domain/featureCatalog';
 import {
   DrawerSheet,
   ElevatedCard,
@@ -933,7 +934,76 @@ export function PublicPortal({
               )}
 
               {/* Dynamic CMS: Ambition & Closing Manifesto */}
-              {cms.ambitionTitle && (
+              <>
+                {/* Plans tarifaires — pilotés par le catalogue SuperAdmin */}
+                <section id="tarifs" className="max-w-7xl mx-auto px-6 py-16">
+                  <div className="text-center max-w-2xl mx-auto mb-10">
+                    <p className="text-xs font-mono uppercase tracking-wider text-ink mb-1.5">Tarifs</p>
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                      Des plans simples, du salon unique au réseau
+                    </h2>
+                    <p className="text-sm text-ink mt-3">
+                      Commencez gratuitement, évoluez quand votre salon grandit. Sans engagement caché :
+                      changez ou résiliez quand vous voulez, vos données restent les vôtres.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+                    {db.plans
+                      .filter((plan) => plan.visible && !plan.archived)
+                      .sort((a, b) => a.sortOrder - b.sortOrder)
+                      .map((plan) => {
+                        const features = resolvePlanFeatures(plan);
+                        return (
+                          <ElevatedCard
+                            key={plan.id}
+                            interactive={false}
+                            className={`p-6 flex flex-col gap-4 ${plan.recommended ? 'border-primary' : ''}`}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <h3 className="text-lg font-bold">{plan.name}</h3>
+                                {plan.recommended && (
+                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary text-on-primary font-semibold">
+                                    Recommandé
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-ink mt-1">{plan.description}</p>
+                            </div>
+                            <p className="font-mono tabular-nums text-2xl font-extrabold">
+                              {plan.monthlyPriceXof > 0 ? formatXof(plan.monthlyPriceXof) : '0'}
+                              <span className="text-sm font-medium text-ink"> / mois</span>
+                            </p>
+                            <ul className="text-xs text-ink space-y-1.5">
+                              <li>· {plan.maxEstablishments} établissement(s)</li>
+                              <li>· Jusqu’à {plan.maxStaff} collaborateurs</li>
+                              <li>· Jusqu’à {plan.maxManagerAccounts} compte(s) Gérant</li>
+                              {plan.trialDays > 0 && <li>· {plan.trialDays} jours d’essai gratuits</li>}
+                            </ul>
+                            <ul className="text-xs space-y-1.5 pt-3 border-t border-line">
+                              {features.slice(0, 7).map((feature) => (
+                                <li key={feature} className="flex items-center gap-2">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {FEATURE_LABELS[feature]}
+                                </li>
+                              ))}
+                              {features.length > 7 && (
+                                <li className="text-ink">+ {features.length - 7} autres fonctionnalités</li>
+                              )}
+                            </ul>
+                            <MotionButton
+                              variant={plan.recommended ? 'accent' : 'secondary'}
+                              className="mt-auto w-full"
+                              onClick={onOpenSignup}
+                            >
+                              {plan.monthlyPriceXof === 0 ? 'Démarrer l’essai gratuit' : `Choisir ${plan.name}`}
+                            </MotionButton>
+                          </ElevatedCard>
+                        );
+                      })}
+                  </div>
+                </section>
+
+                {cms.ambitionTitle && (
                 <section className="max-w-7xl mx-auto px-6 py-20">
                   <ElevatedCard
                     interactive={false}
@@ -976,7 +1046,8 @@ export function PublicPortal({
                     </div>
                   </ElevatedCard>
                 </section>
-              )}
+                )}
+              </>
             </div>
           )}
 

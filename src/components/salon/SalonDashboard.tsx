@@ -128,6 +128,7 @@ import {
   type OrganizationEntitlements,
 } from '../../domain/entitlements';
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
+import { computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -481,6 +482,21 @@ export function SalonDashboard({
     }
     return base;
   }, [db, organization?.id, serverSubscription]);
+
+  // Pilotage réseau consolidé (plan Réseau) — calculé seulement si la
+  // fonctionnalité est incluse et que l'organisation a plusieurs salons.
+  const networkStats = useMemo(() => {
+    if (!organization?.id) return null;
+    if (!entitlements.features.includes('network.analytics')) return null;
+    const stats = computeNetworkStats(db, organization.id);
+    return stats.rows.length > 1 ? stats : null;
+  }, [db, organization?.id, entitlements.features]);
+
+  // Performances d'équipe de l'établissement courant (panneau team.advanced).
+  const teamPerformance = useMemo(
+    () => computeOperatorPerformance(db, establishment.id),
+    [db, establishment.id]
+  );
 
   // Settings personalization form synced with active establishment
   const [setName, setSetName] = useState(establishment.name);
@@ -1081,6 +1097,47 @@ export function SalonDashboard({
                     </MotionButton>
                   </div>
                 </ElevatedCard>
+                {/* Pilotage réseau consolidé (plan Réseau, multi-établissements) */}
+                {networkStats && (
+                  <ElevatedCard interactive={false} className="p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold">Pilotage réseau — {organization?.name}</h3>
+                      <p className="text-xs font-mono tabular-nums text-ink">
+                        Total encaissé {formatXof(networkStats.totals.collectedXof)} · {networkStats.totals.paidTickets} ticket(s) soldé(s) · {networkStats.totals.activeStaff} collaborateur(s)
+                      </p>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[640px] text-sm">
+                        <thead className="bg-surface-2 text-left text-xs font-semibold uppercase tracking-wide text-muted border-b border-line">
+                          <tr>
+                            <th className="px-4 py-2.5">Établissement</th>
+                            <th className="px-4 py-2.5 text-right">Tickets soldés</th>
+                            <th className="px-4 py-2.5 text-right">Encaissé</th>
+                            <th className="px-4 py-2.5 text-right">RDV</th>
+                            <th className="px-4 py-2.5 text-right">Équipe active</th>
+                            <th className="px-4 py-2.5 text-right">Produits</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line">
+                          {networkStats.rows.map((row) => (
+                            <tr key={row.establishmentId}>
+                              <td className="px-4 py-2.5">
+                                <span className="font-semibold">{row.name}</span>
+                                <span className="text-xs text-ink ml-2">{row.commune}{row.published ? ' · Publié' : ' · Brouillon'}</span>
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.paidTickets}</td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums">{formatXof(row.collectedXof)}</td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.bookings}</td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.activeStaff}</td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.products}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </ElevatedCard>
+                )}
+
                 {/* Period filter & CSV report export */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SegmentedControl
@@ -1094,29 +1151,44 @@ export function SalonDashboard({
                       { value: '30d', label: '30 jours' },
                     ]}
                   />
-                  <MotionButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      exportRowsToCsv(
-                        `hairycut-ventes-${establishment.slug}.csv`,
-                        ['Référence', 'Client', 'Coiffeur', 'Statut', 'Total XOF', 'Encaissé XOF', 'Date'],
-                        filteredTickets.map((t) => [
-                          t.reference,
-                          t.customerName,
-                          t.stylistName ?? 'Comptoir',
-                          t.status,
-                          t.totalXof,
-                          t.paidXof,
-                          t.paidAt ?? t.createdAt,
-                        ])
-                      );
-                      onNotify('Rapport des ventes exporté en CSV.', 'success');
-                    }}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export ventes CSV
-                  </MotionButton>
+                  {isFeatureEnabled(entitlements, 'exports') ? (
+                    <MotionButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        exportRowsToCsv(
+                          `hairycut-ventes-${establishment.slug}.csv`,
+                          ['Référence', 'Client', 'Coiffeur', 'Statut', 'Total XOF', 'Encaissé XOF', 'Date'],
+                          filteredTickets.map((t) => [
+                            t.reference,
+                            t.customerName,
+                            t.stylistName ?? 'Comptoir',
+                            t.status,
+                            t.totalXof,
+                            t.paidXof,
+                            t.paidAt ?? t.createdAt,
+                          ])
+                        );
+                        onNotify('Rapport des ventes exporté en CSV.', 'success');
+                      }}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export ventes CSV
+                    </MotionButton>
+                  ) : isOwnerOperator ? (
+                    <MotionButton
+                      variant="secondary"
+                      size="sm"
+                      title="Exports CSV — inclus dans le plan Pro"
+                      onClick={() => {
+                        setSection('settings');
+                        onNotify('Les exports CSV sont inclus dans le plan Pro.', 'info');
+                      }}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      Export ventes CSV
+                    </MotionButton>
+                  ) : null}
                 </div>
 
                 {/* KPI Cards */}
@@ -1460,6 +1532,36 @@ export function SalonDashboard({
                     </ElevatedCard>
                   ))}
                 </div>
+
+                {/* Performances d'équipe avancées (plan Pro+) */}
+                <FeatureGate
+                  feature="team.advanced"
+                  entitlements={entitlements}
+                  role={activeOperator.role}
+                  plans={db.plans}
+                  onUpgrade={() => setSection('settings')}
+                >
+                  <ElevatedCard interactive={false} className="p-5 space-y-3">
+                    <h3 className="text-sm font-bold">Performances des opérateurs — {establishment.name}</h3>
+                    {teamPerformance.length === 0 ? (
+                      <p className="text-xs text-ink">Aucun ticket soldé pour le moment.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {teamPerformance.slice(0, 8).map((row) => (
+                          <div key={row.staffId || row.fullName} className="flex flex-wrap items-center justify-between gap-2 text-sm py-1.5 border-b border-line last:border-0">
+                            <span>
+                              <span className="font-semibold">{row.fullName}</span>
+                              <span className="text-xs text-ink ml-2">{ESTABLISHMENT_ROLE_LABELS[row.role as EstablishmentRole] ?? row.role}</span>
+                            </span>
+                            <span className="font-mono tabular-nums text-xs text-ink">
+                              {row.paidTickets} ticket(s) · {formatXof(row.collectedXof)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </ElevatedCard>
+                </FeatureGate>
               </div>
             )}
 
