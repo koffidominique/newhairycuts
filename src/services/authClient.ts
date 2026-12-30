@@ -43,40 +43,6 @@ export async function fetchAdminAuthStatus(token: string | null): Promise<AdminA
   }
 }
 
-export async function claimAdminAccount(
-  email: string,
-  password: string
-): Promise<{ ok: true; token: string; email: string } | { ok: false; error: string }> {
-  try {
-    const res = await fetch('/api/auth/claim', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'hairycut-app',
-      },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      token?: string;
-      email?: string;
-      reason?: string;
-    };
-    if (!res.ok || !data.ok || !data.token || !data.email) {
-      const map: Record<string, string> = {
-        ALREADY_CLAIMED: 'Le compte Superadmin est déjà initialisé. Utilisez la connexion.',
-        WEAK_PASSWORD: 'Le mot de passe doit contenir au moins 8 caractères.',
-        RATE_LIMITED: 'Trop de tentatives. Réessayez dans quelques minutes.',
-        NEON_UNAVAILABLE: 'Base Neon indisponible pour enregistrer l’administrateur.',
-      };
-      return { ok: false, error: map[data.reason ?? ''] ?? 'Initialisation impossible.' };
-    }
-    return { ok: true, token: data.token, email: data.email };
-  } catch {
-    return { ok: false, error: 'Erreur réseau lors de l’initialisation.' };
-  }
-}
-
 export async function loginAdminAccount(
   email: string,
   password: string
@@ -123,5 +89,38 @@ export async function logoutAdminAccount(token: string | null): Promise<void> {
     });
   } catch {
     // Ignore network error on logout
+  }
+}
+
+export async function changeAdminPassword(
+  token: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const res = await fetch('/api/auth/password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'hairycut-app',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string };
+    if (!res.ok || !data.ok) {
+      const map: Record<string, string> = {
+        INVALID_CURRENT_PASSWORD: 'Le mot de passe actuel est incorrect.',
+        INVALID_SESSION: 'Votre session a expiré. Reconnectez-vous.',
+        SAME_PASSWORD: 'Choisissez un nouveau mot de passe différent.',
+        WEAK_PASSWORD: 'Le nouveau mot de passe doit contenir au moins 12 caractères.',
+        RATE_LIMITED: 'Trop de tentatives. Réessayez dans quelques minutes.',
+        NEON_UNAVAILABLE: 'Base de données indisponible. Réessayez plus tard.',
+      };
+      return { ok: false, error: map[data.reason ?? ''] ?? 'Modification du mot de passe impossible.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Erreur réseau lors du changement de mot de passe.' };
   }
 }
