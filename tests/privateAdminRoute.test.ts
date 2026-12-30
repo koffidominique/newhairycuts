@@ -3,6 +3,7 @@ import {
   ensurePrivateAdminRoute,
   getAdminRouteSource,
   rotatePrivateAdminPath,
+  syncPrivateAdminPathAfterLogin,
   verifyPrivateAdminRoute,
   verifyPrivateAdminRouteWithDb,
 } from '../server/auth.ts';
@@ -62,6 +63,23 @@ describe('chemin privé en base (génération automatique)', () => {
     await expect(verifyPrivateAdminRouteWithDb(db, generatedPath)).resolves.toBe(false);
     await expect(verifyPrivateAdminRouteWithDb(db, rotated)).resolves.toBe(true);
     await expect(getAdminRouteSource(db)).resolves.toBe('db');
+  });
+
+  it('reprise d’accès : un chemin forcé par variable est adopté en base, puis la rotation reprend', async () => {
+    vi.stubEnv('SUPER_ADMIN_PATH', '/wm-chemin-force-reprise');
+    const adopted = await syncPrivateAdminPathAfterLogin(db, 'admin@exemple.com');
+    expect(adopted).toBeUndefined();
+    // Idempotent : un second appel ne régénère rien.
+    await syncPrivateAdminPathAfterLogin(db, 'admin@exemple.com');
+    await expect(verifyPrivateAdminRouteWithDb(db, '/wm-chemin-force-reprise')).resolves.toBe(true);
+    // Retrait de la variable : le chemin adopté reste valide depuis la base…
+    vi.stubEnv('SUPER_ADMIN_PATH', '');
+    await expect(verifyPrivateAdminRouteWithDb(db, '/wm-chemin-force-reprise')).resolves.toBe(true);
+    // …et la synchronisation post-connexion reprend la rotation automatique.
+    const rotated = await syncPrivateAdminPathAfterLogin(db, 'admin@exemple.com');
+    expect(rotated).toMatch(/^\/wm-[A-Za-z0-9_-]{40,}$/);
+    await expect(verifyPrivateAdminRouteWithDb(db, '/wm-chemin-force-reprise')).resolves.toBe(false);
+    await expect(verifyPrivateAdminRouteWithDb(db, rotated as string)).resolves.toBe(true);
   });
 
   it('la variable SUPER_ADMIN_PATH prime sur le chemin en base', async () => {

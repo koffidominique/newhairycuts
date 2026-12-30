@@ -179,16 +179,15 @@ export async function loginAdmin(
     [`aud_ok_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`, storedEmail, 'Connexion Superadmin réussie.']
   );
 
-  // Rotation automatique du chemin privé à chaque connexion : un nouveau
-  // chemin aléatoire remplace l'ancien (qui cesse de fonctionner aussitôt),
-  // sauf si SUPER_ADMIN_PATH fige le chemin côté serveur.
+  // Chemin privé après connexion : rotation automatique (nouveau chemin
+  // aléatoire affiché une fois dans le portail), sauf chemin figé par
+  // SUPER_ADMIN_PATH — alors adopté en base pour ne pas verrouiller
+  // l'accès si la variable est retirée plus tard.
   let nextAdminPath: string | undefined;
-  if (!getPrivateAdminPath()) {
-    try {
-      nextAdminPath = await rotatePrivateAdminPath(db, storedEmail);
-    } catch (err) {
-      console.error('[admin-route] rotation automatique après connexion impossible:', err instanceof Error ? err.message : err);
-    }
+  try {
+    nextAdminPath = await syncPrivateAdminPathAfterLogin(db, storedEmail);
+  } catch (err) {
+    console.error('[admin-route] synchronisation du chemin privé après connexion impossible:', err instanceof Error ? err.message : err);
   }
   return { ok: true, token: rawToken, email: storedEmail, ...(nextAdminPath ? { nextAdminPath } : {}) };
 }
@@ -321,14 +320,14 @@ async function readStoredAdminRouteHash(db: DbClient): Promise<string | null> {
  * n'est retournée qu'une fois, à l'appelant authentifié (ou au log de
  * démarrage lors de la génération initiale).
  */
-export async function rotatePrivateAdminPath(
+async function storePrivateAdminPath(
   db: DbClient,
+  normalizedPath: string,
   actorEmail: string,
-  actorRole = 'super_admin'
-): Promise<string> {
+  actorRole: string,
+  auditDetail: string
+): Promise<void> {
   await ensureAuthTables(db);
-  const newPath = generatePrivateAdminPath();
-  const newHash = hashAdminRoutePath(normalizeRoutePath(newPath));
   await db.query(
     `INSERT INTO ${NEON_SCHEMA}.private_admin_route (id, path_hash, created_at, updated_at, updated_by)
      VALUES (1, $1, NOW(), NOW(), $2)
@@ -336,7 +335,7 @@ export async function rotatePrivateAdminPath(
        path_hash = EXCLUDED.path_hash,
        updated_at = NOW(),
        updated_by = EXCLUDED.updated_by`,
-    [newHash, actorEmail]
+    [hashAdminRoutePath(normalizedPath), actorEmail]
   );
   await db.query(
     `INSERT INTO ${NEON_SCHEMA}.audit_logs
@@ -346,10 +345,57 @@ export async function rotatePrivateAdminPath(
       `aud_rr_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
       actorEmail,
       actorRole,
-      'Chemin d’accès privé Webmaster régénéré automatiquement.',
+      auditDetail,
     ]
   );
+}
+
+export async function rotatePrivateAdminPath(
+  db: DbClient,
+  actorEmail: string,
+  actorRole = 'super_admin'
+): Promise<string> {
+  const newPath = generatePrivateAdminPath();
+  await storePrivateAdminPath(
+    db,
+    normalizeRoutePath(newPath),
+    actorEmail,
+    actorRole,
+    'Chemin d’accès privé Webmaster régénéré automatiquement.'
+  );
   return newPath;
+}
+
+/**
+ * Traitement du chemin privé après une connexion Webmaster réussie :
+ * - chemin figé par SUPER_ADMIN_PATH : il est adopté en base (une seule
+ *   fois, quand le hash stocké diffère) afin que le retrait ultérieur de
+ *   la variable ne verrouille pas l'accès — la rotation automatique
+ *   reprendra alors dès la connexion suivante. Retourne undefined.
+ * - sinon : rotation automatique (nouveau chemin aléatoire), retourné
+ *   pour affichage unique dans le portail.
+ */
+export async function syncPrivateAdminPathAfterLogin(
+  db: DbClient,
+  actorEmail: string
+): Promise<string | undefined> {
+  const envPath = getPrivateAdminPath();
+  if (envPath && envPath !== '/') {
+    await ensureAuthTables(db);
+    const normalized = normalizeRoutePath(envPath);
+    const currentHash = await readStoredAdminRouteHash(db);
+    if (currentHash !== hashAdminRoutePath(normalized)) {
+      await storePrivateAdminPath(
+        db,
+        normalized,
+        actorEmail,
+        'super_admin',
+        'Chemin d’accès privé aligné sur la variable SUPER_ADMIN_PATH (reprise d’accès).'
+      );
+    }
+    return undefined;
+  }
+  return rotatePrivateAdminPath(db, actorEmail);
 }
 
 /**
