@@ -42,6 +42,7 @@ import {
   type TenantResourceResult,
 } from './tenantResources.ts';
 import { createNotificationOnServer } from './cmsBlog.ts';
+import { applyDuePendingPlan } from './entitlements.ts';
 import type { HairyCutDatabase, Organization } from '../src/types/domain.ts';
 
 function withAdminTx<T>(db: Database, fn: (client: DbClient) => Promise<T>): Promise<T> {
@@ -182,10 +183,53 @@ export async function runSubscriptionDunningOnServer(
   db: Database,
   actorName: string
 ): Promise<TenantResourceResult<{ summary: DunningSummary }>> {
-  const payload = await loadPayload(db);
-  if (!payload) return fail('STATE_NOT_BASELINED', 'État du serveur non initialisé.');
+  const initialPayload = await loadPayload(db);
+  if (!initialPayload) return fail('STATE_NOT_BASELINED', 'État du serveur non initialisé.');
 
   const now = new Date();
+
+  // Downgrades programmés échus : application avant le balayage (le plan
+  // inférieur et sa nouvelle échéance sont évalués ci-dessous). Aucune
+  // donnée n'est supprimée : seuls plan/échéance changent.
+  for (const org of initialPayload.organizations) {
+    if (!org.subscriptionPendingPlanId || !org.subscriptionPendingEffectiveAt) continue;
+    if (new Date(org.subscriptionPendingEffectiveAt).getTime() > now.getTime()) continue;
+    await withAdminTx(db, async (client) => {
+      const fresh = await loadPayloadForUpdate(client);
+      if (!fresh) return;
+      const orgs = legacyArray<Organization>(fresh, 'organizations');
+      const target = orgs.find((o) => o.id === org.id);
+      if (!target) return;
+      const applied = applyDuePendingPlan(target, now);
+      if (!applied) return;
+      fresh.organizations = orgs;
+      await client.query(
+        `UPDATE ${NEON_SCHEMA}.organizations
+         SET subscription_plan_id = $2, subscription_status = 'active', subscription_renews_at = $3,
+             status = 'active', subscription_pending_plan_id = NULL, subscription_pending_effective_at = NULL
+         WHERE id = $1`,
+        [target.id, target.subscriptionPlanId, target.subscriptionRenewsAt]
+      );
+      await client.query(
+        `INSERT INTO ${NEON_SCHEMA}.subscription_events
+           (id, organization_id, from_status, to_status, plan_id, actor_user_id, note, effective_at, created_at)
+         VALUES ($1,$2,$3,'active',$4,NULL,$5,$6,NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          newId('subevt'),
+          target.id,
+          applied.fromPlanId,
+          applied.toPlanId,
+          `Downgrade appliqué : plan ${applied.fromPlanId} → ${applied.toPlanId} depuis le ${applied.effectiveAt} (balayage Webmaster).`,
+          applied.effectiveAt,
+        ]
+      );
+      await savePayload(client, fresh);
+    });
+  }
+
+  const payload = await loadPayload(db);
+  if (!payload) return fail('STATE_NOT_BASELINED', 'État du serveur non initialisé.');
   const summary: DunningSummary = { organizationsChecked: 0, invoicesCreated: 0, remindersSent: 0, suspended: 0 };
 
   for (const org of payload.organizations) {

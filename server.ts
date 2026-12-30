@@ -93,7 +93,12 @@ import {
 } from './server/tenantResources.ts';
 
 import {
+  clampMarketplacePublication,
+  findScopedStateQuotaViolation,
+} from './server/entitlements.ts';
+import {
   createSubscriptionPaymentRequestOnServer,
+  getOrganizationEntitlementsOnServer,
   getOrganizationSubscription,
   listAllSettlementsForAdmin,
   listSubscriptionPaymentRequestsForAdmin,
@@ -563,7 +568,10 @@ function sendTenantResult(
 ): void {
   if (!result.ok) {
     const statusCode =
-      result.code === 'FORBIDDEN' || result.code === 'PIN_LOCKED'
+      result.code === 'FORBIDDEN' ||
+      result.code === 'QUOTA_EXCEEDED' ||
+      result.code === 'FEATURE_NOT_INCLUDED' ||
+      result.code === 'PIN_LOCKED'
         ? 403
         : result.code === 'NOT_FOUND'
           ? 404
@@ -1726,6 +1734,20 @@ async function createApp(): Promise<express.Express> {
     }
   });
 
+  app.get('/api/v1/organizations/:id/entitlements', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await getOrganizationEntitlementsOnServer(db, req.params.id, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/entitlements GET] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
   app.post('/api/v1/organizations/:id/subscription/payment-requests', async (req, res) => {
     const db = getRuntimeDatabase();
     if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
@@ -2640,6 +2662,20 @@ async function createApp(): Promise<express.Express> {
         }
         const scope = computeLegacyScope(current.payload, auth.user.id, auth.accessContext.memberships);
         toSave = mergeScopedState(current.payload, incoming, scope);
+        // Gardes plan serveur sur la synchronisation d'état : croissance
+        // au-delà des quotas rejetée, publication marketplace forcée selon
+        // le plan (le navigateur ne fait jamais foi).
+        const quotaViolation = findScopedStateQuotaViolation(current.payload, toSave, scope.organizationIds);
+        if (quotaViolation) {
+          res.status(403).json({
+            ok: false,
+            reason: quotaViolation.code,
+            code: quotaViolation.code,
+            message: quotaViolation.message,
+          });
+          return;
+        }
+        clampMarketplacePublication(toSave);
       }
       const result = await saveNeonState(toSave);
       res.status(200).json({ ok: true, updatedAt: result.updatedAt });

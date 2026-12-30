@@ -39,6 +39,18 @@ import {
   hasEstablishmentPermission,
   normalizeEstablishmentRole,
 } from '../src/domain/permissions.ts';
+import {
+  applyDuePendingPlan,
+  computeEffectiveSubscription,
+  isPlanDowngrade,
+  resolveServerEntitlements,
+  resolveServerPlan,
+  type EffectiveSubscriptionStatus,
+  type ServerEntitlements,
+} from './entitlements.ts';
+
+export { computeEffectiveSubscription } from './entitlements.ts';
+export type { EffectiveSubscriptionStatus } from './entitlements.ts';
 import type {
   BookingRecord,
   BookingStatus,
@@ -47,6 +59,7 @@ import type {
   Establishment,
   EstablishmentRole,
   ExpenseRecord,
+  FeatureKey,
   HairyCutDatabase,
   ManualSubscriptionPaymentRequest,
   MarketplaceOrder,
@@ -84,6 +97,8 @@ export type TenantResourceErrorCode =
   | 'SLOT_UNAVAILABLE'
   | 'INVALID_TRANSITION'
   | 'PRODUCT_UNAVAILABLE'
+  | 'QUOTA_EXCEEDED'
+  | 'FEATURE_NOT_INCLUDED'
   | 'INSUFFICIENT_STOCK';
 
 export type TenantResourceResult<T> =
@@ -806,6 +821,12 @@ export async function saveOnboardingStep(
 
     if (step === 3) {
       const d = data as OnboardingStep3Data;
+      // Publication marketplace : uniquement si le plan de l'organisation
+      // inclut la fonctionnalité (sinon le produit reste non publié).
+      const step3Organization = payload.organizations.find((o) => o.id === establishment.organizationId);
+      const marketplaceAllowed = step3Organization
+        ? resolveServerEntitlements(payload, step3Organization).features.includes('marketplace')
+        : false;
       for (const input of d.products ?? []) {
         const existing = input.id
           ? products.find((p) => p.id === input.id && p.establishmentId === establishmentId)
@@ -819,7 +840,7 @@ export async function saveOnboardingStep(
           existing.lowStockThreshold = input.lowStockThreshold ?? existing.lowStockThreshold;
           existing.imageUrl = input.imageUrl ?? existing.imageUrl;
           existing.publishedToMarketplace =
-            input.publishedToMarketplace ?? existing.publishedToMarketplace;
+            (input.publishedToMarketplace ?? existing.publishedToMarketplace) && marketplaceAllowed;
           existing.updatedAt = nowIso;
           updatedProducts.push(existing);
         } else {
@@ -834,7 +855,7 @@ export async function saveOnboardingStep(
             stockQty: input.stockQty ?? 0,
             lowStockThreshold: input.lowStockThreshold ?? 3,
             imageUrl: input.imageUrl ?? '',
-            publishedToMarketplace: input.publishedToMarketplace ?? true,
+            publishedToMarketplace: (input.publishedToMarketplace ?? true) && marketplaceAllowed,
             moderationStatus: 'pending',
             rating: 0,
             reviewCount: 0,
@@ -1162,6 +1183,22 @@ export function roleHasPermission(roleCode: string, permission: Parameters<typeo
   } catch {
     return false;
   }
+}
+
+/**
+ * Permission effective d'un membre utilisateur : matrice du rôle, restreinte
+ * par les `customPermissions` du membership quand elles sont définies
+ * (non vides). Le Owner n'est jamais restreint. Convention alignée sur
+ * `toAccessContext` (userAuth) : tableau vide = rôle complet.
+ */
+export function membershipHasPermission(
+  membership: Pick<SessionMembership, 'roleCode' | 'customPermissions'>,
+  permission: Parameters<typeof hasEstablishmentPermission>[1]
+): boolean {
+  if (!roleHasPermission(membership.roleCode, permission)) return false;
+  if (membership.roleCode === 'owner') return true;
+  const custom = membership.customPermissions ?? [];
+  return custom.length === 0 || custom.includes(permission);
 }
 
 function occupiedIntervalsFor(
@@ -2404,7 +2441,7 @@ async function requireStaffPermission(
 ): Promise<{ membership: SessionMembership } | { error: TenantResourceResult<never> }> {
   const membership = await membershipFor(db, actor.id, establishmentId);
   if (!membership) return { error: fail('NOT_FOUND', 'Établissement introuvable.') };
-  if (!roleHasPermission(membership.roleCode, permission)) {
+  if (!membershipHasPermission(membership, permission)) {
     return {
       error: fail('FORBIDDEN', 'Accès refusé : ce rôle ne peut pas gérer les opérateurs.'),
     };
@@ -2437,7 +2474,23 @@ export async function createStaffMemberOnServer(
   return db.withTenantContext([establishmentId], async (client) => {
     const payload = await loadPayloadForUpdate(client);
     if (!payload) return fail('STATE_NOT_BASELINED', 'État du serveur non initialisé.');
-    if (!findEstablishment(payload, establishmentId)) return fail('NOT_FOUND', 'Établissement introuvable.');
+    const establishment = findEstablishment(payload, establishmentId);
+    if (!establishment) return fail('NOT_FOUND', 'Établissement introuvable.');
+
+    // Quota d'équipe du plan (organisation globale, owner exclu) — vérifié
+    // serveur dans la transaction, jamais seulement dans le navigateur.
+    const staffOrganization = payload.organizations.find((o) => o.id === establishment.organizationId);
+    if (staffOrganization) {
+      const entitlements = resolveServerEntitlements(payload, staffOrganization);
+      if (!entitlements.unlimited && entitlements.quotas.staff.used >= entitlements.quotas.staff.limit) {
+        return fail(
+          'QUOTA_EXCEEDED',
+          `Quota d’équipe atteint pour le plan ${entitlements.plan?.name ?? entitlements.planId} ` +
+            `(${entitlements.quotas.staff.used}/${entitlements.quotas.staff.limit} collaborateurs actifs). ` +
+            'Passez à un plan supérieur pour ajouter un opérateur.'
+        );
+      }
+    }
 
     const nowIso = new Date().toISOString();
     const member: StaffMember = {
@@ -2644,7 +2697,7 @@ async function requireEstablishmentPermission(
 ): Promise<{ membership: SessionMembership } | { error: TenantResourceResult<never> }> {
   const membership = await membershipFor(db, actor.id, establishmentId);
   if (!membership) return { error: fail('NOT_FOUND', 'Établissement introuvable.') };
-  if (!roleHasPermission(membership.roleCode, permission)) {
+  if (!membershipHasPermission(membership, permission)) {
     return { error: fail('FORBIDDEN', forbiddenMessage) };
   }
   return { membership };
@@ -3366,7 +3419,28 @@ export async function listCashClosings(
 // (past_due pendant la grâce, expired au-delà) est calculé à la lecture.
 // ---------------------------------------------------------------------------
 
-export type EffectiveSubscriptionStatus = Exclude<SubscriptionStatus, never>;
+export interface PlanQuotaDimensionDto {
+  used: number;
+  /** null = illimité (plan inconnu) — jamais fourni par le client. */
+  limit: number | null;
+}
+
+export interface OrganizationEntitlementsDto {
+  planId: SubscriptionPlanId;
+  planName: string | null;
+  planVersion: number | null;
+  effectiveStatus: EffectiveSubscriptionStatus;
+  isBlocked: boolean;
+  features: FeatureKey[];
+  unlimited: boolean;
+  quotas: {
+    establishments: PlanQuotaDimensionDto;
+    staff: PlanQuotaDimensionDto;
+    managers: PlanQuotaDimensionDto;
+  };
+  pendingPlanId: SubscriptionPlanId | null;
+  pendingEffectiveAt: string | null;
+}
 
 export interface OrganizationSubscriptionDto {
   organizationId: string;
@@ -3379,36 +3453,34 @@ export interface OrganizationSubscriptionDto {
   graceEndsAt: string;
   daysRemaining: number;
   isBlocked: boolean;
+  pendingPlanId: SubscriptionPlanId | null;
+  pendingEffectiveAt: string | null;
+  entitlements: OrganizationEntitlementsDto;
 }
 
-export function computeEffectiveSubscription(
-  org: Pick<Organization, 'subscriptionStatus' | 'subscriptionRenewsAt' | 'gracePeriodDays' | 'status'>,
-  now: Date = new Date()
-): { effectiveStatus: EffectiveSubscriptionStatus; graceEndsAt: string; daysRemaining: number; isBlocked: boolean } {
-  const renewsAt = new Date(org.subscriptionRenewsAt);
-  const graceEndsAt = new Date(renewsAt.getTime() + (org.gracePeriodDays || 0) * 86400_000);
-  const daysRemaining = Math.ceil((renewsAt.getTime() - now.getTime()) / 86400_000);
-
-  let effectiveStatus: EffectiveSubscriptionStatus = org.subscriptionStatus;
-  if (org.status === 'suspended' || org.subscriptionStatus === 'suspended') {
-    effectiveStatus = 'suspended';
-  } else if (org.subscriptionStatus === 'cancelled') {
-    effectiveStatus = 'cancelled';
-  } else if (org.subscriptionStatus === 'trial' || org.subscriptionStatus === 'active' || org.subscriptionStatus === 'past_due') {
-    if (now.getTime() > graceEndsAt.getTime()) {
-      effectiveStatus = 'expired';
-    } else if (now.getTime() > renewsAt.getTime()) {
-      effectiveStatus = 'past_due';
-    } else {
-      effectiveStatus = org.subscriptionStatus;
-    }
-  }
-
+function toQuotaDimensionDto(dimension: ServerEntitlements['quotas']['staff']): PlanQuotaDimensionDto {
   return {
-    effectiveStatus,
-    graceEndsAt: graceEndsAt.toISOString(),
-    daysRemaining,
-    isBlocked: effectiveStatus === 'expired' || effectiveStatus === 'suspended' || effectiveStatus === 'cancelled',
+    used: dimension.used,
+    limit: Number.isFinite(dimension.limit) ? dimension.limit : null,
+  };
+}
+
+function toEntitlementsDto(entitlements: ServerEntitlements): OrganizationEntitlementsDto {
+  return {
+    planId: entitlements.planId,
+    planName: entitlements.plan?.name ?? null,
+    planVersion: entitlements.plan?.version ?? null,
+    effectiveStatus: entitlements.effectiveStatus,
+    isBlocked: entitlements.isBlocked,
+    features: entitlements.features,
+    unlimited: entitlements.unlimited,
+    quotas: {
+      establishments: toQuotaDimensionDto(entitlements.quotas.establishments),
+      staff: toQuotaDimensionDto(entitlements.quotas.staff),
+      managers: toQuotaDimensionDto(entitlements.quotas.managers),
+    },
+    pendingPlanId: entitlements.pendingPlanId,
+    pendingEffectiveAt: entitlements.pendingEffectiveAt,
   };
 }
 
@@ -3421,7 +3493,10 @@ export async function membershipForOrganization(
   return memberships.find((m) => m.organizationId === organizationId && m.active) ?? null;
 }
 
-function toOrganizationSubscriptionDto(org: Organization): OrganizationSubscriptionDto {
+function toOrganizationSubscriptionDto(
+  org: Organization,
+  entitlements: ServerEntitlements
+): OrganizationSubscriptionDto {
   const computed = computeEffectiveSubscription(org);
   return {
     organizationId: org.id,
@@ -3434,7 +3509,74 @@ function toOrganizationSubscriptionDto(org: Organization): OrganizationSubscript
     graceEndsAt: computed.graceEndsAt,
     daysRemaining: computed.daysRemaining,
     isBlocked: computed.isBlocked,
+    pendingPlanId: entitlements.pendingPlanId,
+    pendingEffectiveAt: entitlements.pendingEffectiveAt,
+    entitlements: toEntitlementsDto(entitlements),
   };
+}
+
+/** Nombre de comptes Gérants actifs de l'organisation (memberships distincts). */
+async function countManagerAccountsOnServer(
+  db: Database,
+  organizationId: string
+): Promise<number | undefined> {
+  try {
+    const res = await db.query<{ c: number }>(
+      `SELECT COUNT(DISTINCT user_id)::int AS c
+       FROM ${NEON_SCHEMA}.user_tenant_memberships
+       WHERE organization_id = $1 AND role_code = 'manager' AND active = TRUE`,
+      [organizationId]
+    );
+    return Number(res.rows[0]?.c ?? 0);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Applique un downgrade programmé échu (persistance snapshot + SQL +
+ * événement). Appelé paresseusement à chaque lecture d'abonnement/droits et
+ * par le dunning — aucune donnée n'est supprimée, seuls les quotas futurs
+ * et les fonctionnalités du nouveau plan s'appliquent.
+ */
+export async function applyDuePendingPlanOnServer(
+  db: Database,
+  organizationId: string
+): Promise<boolean> {
+  return db.withTransaction(async (client) => {
+    await client.query("SELECT set_config('hairycut_app.bypass_rls', 'on', true)");
+    const payload = await loadPayloadForUpdate(client);
+    if (!payload) return false;
+    const orgs = legacyArray<Organization>(payload, 'organizations');
+    const org = orgs.find((o) => o.id === organizationId);
+    if (!org) return false;
+    const applied = applyDuePendingPlan(org);
+    if (!applied) return false;
+    payload.organizations = orgs;
+    await client.query(
+      `UPDATE ${NEON_SCHEMA}.organizations
+       SET subscription_plan_id = $2, subscription_status = 'active', subscription_renews_at = $3,
+           status = 'active', subscription_pending_plan_id = NULL, subscription_pending_effective_at = NULL
+       WHERE id = $1`,
+      [org.id, org.subscriptionPlanId, org.subscriptionRenewsAt]
+    );
+    await client.query(
+      `INSERT INTO ${NEON_SCHEMA}.subscription_events
+         (id, organization_id, from_status, to_status, plan_id, actor_user_id, note, effective_at, created_at)
+       VALUES ($1,$2,$3,'active',$4,NULL,$5,$6,NOW())
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        newId('subevt'),
+        org.id,
+        applied.fromPlanId,
+        applied.toPlanId,
+        `Downgrade appliqué : plan ${applied.fromPlanId} → ${applied.toPlanId} depuis le ${applied.effectiveAt}.`,
+        applied.effectiveAt,
+      ]
+    );
+    await savePayload(client, payload);
+    return true;
+  });
 }
 
 export async function getOrganizationSubscription(
@@ -3444,19 +3586,47 @@ export async function getOrganizationSubscription(
 ): Promise<TenantResourceResult<{ subscription: OrganizationSubscriptionDto }>> {
   const membership = await membershipForOrganization(db, actor.id, organizationId);
   if (!membership) return fail('NOT_FOUND', 'Organisation introuvable.');
-  if (!roleHasPermission(membership.roleCode, 'subscriptions.view')) {
+  if (!membershipHasPermission(membership, 'subscriptions.view')) {
     return fail('FORBIDDEN', 'Accès refusé : ce rôle ne peut pas consulter l’abonnement.');
   }
+  await applyDuePendingPlanOnServer(db, organizationId);
   const payload = await loadPayload(db);
   const org = payload?.organizations.find((o) => o.id === organizationId);
-  if (!org) return fail('NOT_FOUND', 'Organisation introuvable.');
-  return { ok: true, subscription: toOrganizationSubscriptionDto(org) };
+  if (!payload || !org) return fail('NOT_FOUND', 'Organisation introuvable.');
+  const managerAccountsUsed = await countManagerAccountsOnServer(db, organizationId);
+  const entitlements = resolveServerEntitlements(payload, org, { managerAccountsUsed });
+  return { ok: true, subscription: toOrganizationSubscriptionDto(org, entitlements) };
+}
+
+/**
+ * Droits effectifs d'une organisation (fonctionnalités + quotas) — calculés
+ * serveur uniquement, jamais depuis le navigateur. Consultation réservée
+ * aux membres disposant de `subscriptions.view` effectif.
+ */
+export async function getOrganizationEntitlementsOnServer(
+  db: Database,
+  organizationId: string,
+  actor: TenantActor
+): Promise<TenantResourceResult<{ entitlements: OrganizationEntitlementsDto }>> {
+  const membership = await membershipForOrganization(db, actor.id, organizationId);
+  if (!membership) return fail('NOT_FOUND', 'Organisation introuvable.');
+  if (!membershipHasPermission(membership, 'subscriptions.view')) {
+    return fail('FORBIDDEN', 'Accès refusé : ce rôle ne peut pas consulter les droits du plan.');
+  }
+  await applyDuePendingPlanOnServer(db, organizationId);
+  const payload = await loadPayload(db);
+  const org = payload?.organizations.find((o) => o.id === organizationId);
+  if (!payload || !org) return fail('NOT_FOUND', 'Organisation introuvable.');
+  const managerAccountsUsed = await countManagerAccountsOnServer(db, organizationId);
+  const entitlements = resolveServerEntitlements(payload, org, { managerAccountsUsed });
+  return { ok: true, entitlements: toEntitlementsDto(entitlements) };
 }
 
 export interface CreateSubscriptionPaymentRequestInput {
   requestedPlanId: SubscriptionPlanId;
   provider: ManualSubscriptionPaymentRequest['provider'];
   paymentReference: string;
+  /** Ignoré : le montant est déterminé serveur depuis le plan demandé. */
   amountXof?: number;
 }
 
@@ -3488,12 +3658,16 @@ export async function createSubscriptionPaymentRequestOnServer(
       return fail('INVALID_TRANSITION', 'Une demande de paiement est déjà en attente de validation pour cette organisation.');
     }
 
-    const plan = payload.plans.find((p) => p.id === input.requestedPlanId);
-    const amountXof = Math.round(input.amountXof ?? plan?.monthlyPriceXof ?? 0);
-    if (!plan && !input.amountXof) {
+    // Prix déterminé SERVEUR depuis le plan persisté (repli catalogue) :
+    // le montant éventuellement envoyé par le client est ignoré.
+    const plan = resolveServerPlan(payload, input.requestedPlanId);
+    if (!plan) {
       return fail('INVALID_PAYLOAD', 'Plan de facturation introuvable.');
     }
-    if (amountXof <= 0) return fail('INVALID_PAYLOAD', 'Montant de paiement invalide.');
+    const amountXof = Math.round(plan.monthlyPriceXof);
+    if (amountXof <= 0) {
+      return fail('INVALID_PAYLOAD', 'Ce plan est gratuit (période d’essai) : aucun paiement n’est requis.');
+    }
 
     const nowIso = new Date().toISOString();
     const request: ManualSubscriptionPaymentRequest = {
@@ -3501,6 +3675,8 @@ export async function createSubscriptionPaymentRequestOnServer(
       organizationId,
       organizationName: org.name,
       requestedPlanId: input.requestedPlanId,
+      planVersion: plan.version,
+      planName: plan.name,
       amountXof,
       provider: input.provider,
       paymentReference,
@@ -3595,45 +3771,102 @@ export async function reviewSubscriptionPaymentOnServer(
       [request.id, decision, decision === 'rejected' ? cleanReason : null]
     );
 
+    let approvalDetail = '';
     if (decision === 'approved') {
       const orgs = legacyArray<Organization>(payload, 'organizations');
       const org = orgs.find((o) => o.id === request.organizationId);
-      const renewsAt = new Date(Date.now() + 30 * 86400_000).toISOString();
       const fromStatus = org?.subscriptionStatus ?? null;
-      if (org) {
-        org.subscriptionPlanId = request.requestedPlanId;
-        org.subscriptionStatus = 'active';
-        org.subscriptionRenewsAt = renewsAt;
-        if (org.status === 'suspended') org.status = 'active';
+      const targetPlan = resolveServerPlan(payload, request.requestedPlanId);
+      // Downgrade pendant une période payée en cours : le plan inférieur est
+      // PROGRAMMÉ à la fin de la période (jamais de perte sèche d'accès) ;
+      // il prendra effet via applyDuePendingPlanOnServer. Upgrade ou
+      // réactivation après expiration : application immédiate.
+      const periodRunning = org
+        ? (org.subscriptionStatus === 'active' ||
+            org.subscriptionStatus === 'trial' ||
+            org.subscriptionStatus === 'past_due') &&
+          new Date(org.subscriptionRenewsAt).getTime() > Date.now()
+        : false;
+      const downgrade = org ? isPlanDowngrade(payload, org.subscriptionPlanId, request.requestedPlanId) : false;
+
+      if (org && downgrade && periodRunning) {
+        const effectiveAt = org.subscriptionRenewsAt;
+        org.subscriptionPendingPlanId = request.requestedPlanId;
+        org.subscriptionPendingEffectiveAt = effectiveAt;
         payload.organizations = orgs;
+        await client.query(
+          `UPDATE ${NEON_SCHEMA}.organizations
+           SET subscription_pending_plan_id = $2, subscription_pending_effective_at = $3
+           WHERE id = $1`,
+          [request.organizationId, request.requestedPlanId, effectiveAt]
+        );
+        await client.query(
+          `INSERT INTO ${NEON_SCHEMA}.subscription_events
+             (id, organization_id, from_status, to_status, plan_id, actor_user_id, note, effective_at, created_at)
+           VALUES ($1,$2,$3,$3,$4,NULL,$5,NOW(),NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            newId('subevt'),
+            request.organizationId,
+            fromStatus,
+            request.requestedPlanId,
+            `Paiement ${request.provider} ${request.paymentReference} validé par ${reviewerName} — ` +
+              `downgrade vers ${targetPlan?.name ?? request.requestedPlanId} programmé au ${effectiveAt} (fin de la période en cours).`,
+          ]
+        );
+        // Facture soldée pour la période à venir au nouveau plan (le dunning
+        // ne doit pas relancer une organisation ayant déjà payé).
+        await markSubscriptionInvoicePaid(client, request.organizationId, {
+          planId: request.requestedPlanId,
+          amountXof: request.amountXof,
+          provider: request.provider,
+          paymentReference: request.paymentReference,
+          renewsAt: new Date(new Date(effectiveAt).getTime() + 30 * 86400_000).toISOString(),
+        });
+        approvalDetail =
+          `${request.organizationName} — paiement ${request.paymentReference} validé ; ` +
+          `plan ${targetPlan?.name ?? request.requestedPlanId} programmé au ${effectiveAt}.`;
+      } else {
+        const renewsAt = new Date(Date.now() + 30 * 86400_000).toISOString();
+        if (org) {
+          org.subscriptionPlanId = request.requestedPlanId;
+          org.subscriptionStatus = 'active';
+          org.subscriptionRenewsAt = renewsAt;
+          if (org.status === 'suspended') org.status = 'active';
+          delete org.subscriptionPendingPlanId;
+          delete org.subscriptionPendingEffectiveAt;
+          payload.organizations = orgs;
+        }
+        await client.query(
+          `UPDATE ${NEON_SCHEMA}.organizations
+           SET subscription_plan_id = $2, subscription_status = 'active', subscription_renews_at = $3, status = 'active',
+               subscription_pending_plan_id = NULL, subscription_pending_effective_at = NULL
+           WHERE id = $1`,
+          [request.organizationId, request.requestedPlanId, renewsAt]
+        );
+        await client.query(
+          `INSERT INTO ${NEON_SCHEMA}.subscription_events
+             (id, organization_id, from_status, to_status, plan_id, actor_user_id, note, effective_at, created_at)
+           VALUES ($1,$2,$3,'active',$4,NULL,$5,NOW(),NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            newId('subevt'),
+            request.organizationId,
+            fromStatus,
+            request.requestedPlanId,
+            `Paiement ${request.provider} ${request.paymentReference} validé par ${reviewerName}.`,
+          ]
+        );
+        // La facture en attente (ou impayée) est soldée par ce paiement validé.
+        await markSubscriptionInvoicePaid(client, request.organizationId, {
+          planId: request.requestedPlanId,
+          amountXof: request.amountXof,
+          provider: request.provider,
+          paymentReference: request.paymentReference,
+          renewsAt,
+        });
+        approvalDetail = `${request.organizationName} — plan ${request.requestedPlanId} activé suite au paiement ${request.paymentReference} validé.`;
       }
-      await client.query(
-        `UPDATE ${NEON_SCHEMA}.organizations
-         SET subscription_plan_id = $2, subscription_status = 'active', subscription_renews_at = $3, status = 'active'
-         WHERE id = $1`,
-        [request.organizationId, request.requestedPlanId, renewsAt]
-      );
-      await client.query(
-        `INSERT INTO ${NEON_SCHEMA}.subscription_events
-           (id, organization_id, from_status, to_status, plan_id, actor_user_id, note, effective_at, created_at)
-         VALUES ($1,$2,$3,'active',$4,NULL,$5,NOW(),NOW())
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          newId('subevt'),
-          request.organizationId,
-          fromStatus,
-          request.requestedPlanId,
-          `Paiement ${request.provider} ${request.paymentReference} validé par ${reviewerName}.`,
-        ]
-      );
-      // La facture en attente (ou impayée) est soldée par ce paiement validé.
-      await markSubscriptionInvoicePaid(client, request.organizationId, {
-        planId: request.requestedPlanId,
-        amountXof: request.amountXof,
-        provider: request.provider,
-        paymentReference: request.paymentReference,
-        renewsAt,
-      });
     }
 
     appendLegacyAudit(payload, {
@@ -3645,7 +3878,7 @@ export async function reviewSubscriptionPaymentOnServer(
       entityId: request.organizationId,
       details:
         decision === 'approved'
-          ? `${request.organizationName} — plan ${request.requestedPlanId} activé suite au paiement ${request.paymentReference} validé.`
+          ? approvalDetail
           : `${request.organizationName} — paiement ${request.paymentReference} refusé (${cleanReason}).`,
       createdAt: nowIso,
     });
@@ -3746,7 +3979,10 @@ export async function setOrganizationSuspendedOnServer(
       details: suspended ? `Suspension : ${cleanReason}.` : 'Réactivation.',
       establishmentId: '',
     });
-    return { ok: true, subscription: toOrganizationSubscriptionDto(org) };
+    return {
+      ok: true,
+      subscription: toOrganizationSubscriptionDto(org, resolveServerEntitlements(payload, org)),
+    };
   });
 }
 

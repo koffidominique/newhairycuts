@@ -610,6 +610,29 @@ export async function fetchCashClosings(
 // avec message français via le parseur commun.
 // ---------------------------------------------------------------------------
 
+export interface PlanQuotaDimensionDto {
+  used: number;
+  /** null = illimité. */
+  limit: number | null;
+}
+
+export interface OrganizationEntitlementsDto {
+  planId: import('../types/domain').SubscriptionPlanId;
+  planName: string | null;
+  planVersion: number | null;
+  effectiveStatus: import('../types/domain').SubscriptionStatus;
+  isBlocked: boolean;
+  features: import('../types/domain').FeatureKey[];
+  unlimited: boolean;
+  quotas: {
+    establishments: PlanQuotaDimensionDto;
+    staff: PlanQuotaDimensionDto;
+    managers: PlanQuotaDimensionDto;
+  };
+  pendingPlanId: import('../types/domain').SubscriptionPlanId | null;
+  pendingEffectiveAt: string | null;
+}
+
 export interface OrganizationSubscriptionDto {
   organizationId: string;
   organizationName: string;
@@ -621,6 +644,9 @@ export interface OrganizationSubscriptionDto {
   graceEndsAt: string;
   daysRemaining: number;
   isBlocked: boolean;
+  pendingPlanId?: import('../types/domain').SubscriptionPlanId | null;
+  pendingEffectiveAt?: string | null;
+  entitlements?: OrganizationEntitlementsDto;
 }
 
 export async function fetchOrganizationSubscription(
@@ -628,6 +654,13 @@ export async function fetchOrganizationSubscription(
   organizationId: string
 ): Promise<{ subscription: OrganizationSubscriptionDto }> {
   return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/subscription`, token);
+}
+
+export async function fetchOrganizationEntitlements(
+  token: string,
+  organizationId: string
+): Promise<{ entitlements: OrganizationEntitlementsDto }> {
+  return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/entitlements`, token);
 }
 
 export async function createSubscriptionPaymentRequestViaApi(

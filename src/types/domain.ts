@@ -111,6 +111,9 @@ export interface Organization {
   subscriptionStatus: SubscriptionStatus;
   subscriptionRenewsAt: string;
   gracePeriodDays: number;
+  /** Plan cible d'un downgrade programmé (prend effet à subscriptionPendingEffectiveAt). */
+  subscriptionPendingPlanId?: SubscriptionPlanId;
+  subscriptionPendingEffectiveAt?: string;
   status: 'active' | 'suspended';
   suspensionReason?: string;
   createdAt: string;
@@ -474,6 +477,9 @@ export interface ManualSubscriptionPaymentRequest {
   organizationId: string;
   organizationName: string;
   requestedPlanId: SubscriptionPlanId;
+  /** Instantané serveur (prix et version du plan au moment de la demande) — jamais fourni par le client. */
+  planVersion?: number;
+  planName?: string;
   amountXof: number;
   provider: 'wave' | 'orange_money' | 'mtn_momo' | 'virement';
   paymentReference: string;
