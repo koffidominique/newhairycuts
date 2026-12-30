@@ -594,3 +594,25 @@ aucun secret ne transite par le dépôt ni par le chat.
   compilé / dev tsx+Vite / handler serverless / boot après
   `npm ci --omit=dev` — tous verts. Reste Phase 2 côté hébergeur :
   domaine + HTTPS.
+
+## Déploiement Vercel initial (2026-12-30)
+
+- Projet Vercel `newhairycuts` créé et déployé en production depuis la
+  branche de travail (commit `37bb433`) : **https://newhairycuts.vercel.app**
+  — frontend servi, fonction `/api/*` répondante (`/api/health` 200,
+  mode dégradé `connected:false` tant que `NEON_DATABASE_URL` n'est pas
+  renseignée).
+- Cause racine d'un premier échec `/api/*` : le builder Vercel transpile
+  les sources fichier par fichier, et le loader ESM refuse les imports
+  relatifs sans extension présents dans le graphe serveur (ex.
+  `seedData` → `utils/format`), invisibles sous tsx/esbuild. Correctif :
+  `api/index.ts` charge le **bundle compilé** `dist-server/server.js`.
+- Correctif associé : `createPgliteDatabase` valide le répertoire de
+  données (mkdir) **avant** de charger le WASM PGlite (échec immédiat sur
+  FS lecture-seule serverless → dégradé rapide).
+- Migrations SQL : résolution multi-candidats du répertoire.
+- Reste (Phase 3, côté utilisateur) : créer la base Neon, coller
+  `NEON_DATABASE_URL` (Production) dans Vercel, redéployer, vérifier
+  `neonConfigured:true` ; puis Phase 4 (secrets Webmaster). Fusion de la
+  branche dans `main` recommandée avant nouveaux pushes (branche de
+  production Vercel = `main`).
