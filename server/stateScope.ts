@@ -281,6 +281,20 @@ export function mergeScopedState(
     notifications: [...notificationsById.values()],
     idempotencyKeys: [...new Set([...current.idempotencyKeys, ...incoming.idempotencyKeys])],
     cashSessionOpenByEst,
+    // Tâches récurrentes & power-ups : remplacés dans le périmètre si le client les envoie,
+    // sinon conservés tels quels (compatibilité avec les anciens clients).
+    recurringTasks: incoming.recurringTasks
+      ? replaceEstablishmentSlice(current.recurringTasks ?? [], incoming.recurringTasks, establishmentIds)
+      : clone(current.recurringTasks ?? []),
+    taskCompletions: incoming.taskCompletions
+      ? replaceEstablishmentSlice(current.taskCompletions ?? [], incoming.taskCompletions, establishmentIds)
+      : clone(current.taskCompletions ?? []),
+    powerUpLedger: incoming.powerUpLedger
+      ? replaceEstablishmentSlice(current.powerUpLedger ?? [], incoming.powerUpLedger, establishmentIds)
+      : clone(current.powerUpLedger ?? []),
+    establishmentBoosts: incoming.establishmentBoosts
+      ? replaceEstablishmentSlice(current.establishmentBoosts ?? [], incoming.establishmentBoosts, establishmentIds)
+      : clone(current.establishmentBoosts ?? []),
     // plans, platformSettings, cms, customerPreferences : inchangés côté salon.
   };
 }

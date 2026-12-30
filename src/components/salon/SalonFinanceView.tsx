@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Lock, Plus, Wallet } from 'lucide-react';
-import type { Establishment, HairyCutDatabase, PaymentMethod } from '../../types/domain';
+import type { Establishment, EstablishmentRole, HairyCutDatabase, PaymentMethod } from '../../types/domain';
+import { getOrganizationEntitlements } from '../../domain/entitlements';
+import { FeatureGate } from '../entitlements/Gates';
 import { exportRowsToCsv, formatDateTimeFr, formatXof, todayIsoDate } from '../../utils/format';
 import {
   ElevatedCard,
@@ -21,6 +23,7 @@ export function SalonFinanceView({
   db,
   establishment,
   operatorName,
+  operatorRole = 'owner',
   onUpdateDb,
   onNotify,
   authToken,
@@ -29,6 +32,8 @@ export function SalonFinanceView({
   db: HairyCutDatabase;
   establishment: Establishment;
   operatorName: string;
+  /** Rôle de l'opérateur courant (gates d'entitlements). */
+  operatorRole?: EstablishmentRole;
   onUpdateDb: (next: HairyCutDatabase) => void;
   onNotify: (title: string, kind?: 'success' | 'error' | 'info') => void;
   /** Si présent, caisse et dépenses passent par les API serveur. */
@@ -49,6 +54,47 @@ export function SalonFinanceView({
 
   const today = todayIsoDate();
   const openSession = db.cashSessionOpenByEst[establishment.id];
+
+  const advancedStats = useMemo(() => {
+    const paidTickets = db.tickets.filter(
+      (t) => t.establishmentId === establishment.id && t.status === 'paid'
+    );
+    const ticketTotal = (t: (typeof paidTickets)[number]) =>
+      t.payments.reduce((sum, p) => sum + p.amountXof, 0);
+    const monthKey = (iso: string) => iso.slice(0, 7);
+    const byMonth = new Map<string, { collected: number; count: number }>();
+    for (const ticket of paidTickets) {
+      const key = monthKey(ticket.paidAt ?? ticket.createdAt);
+      const current = byMonth.get(key) ?? { collected: 0, count: 0 };
+      current.collected += ticketTotal(ticket);
+      current.count += 1;
+      byMonth.set(key, current);
+    }
+    const monthly = [...byMonth.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 6)
+      .map(([month, value]) => ({
+        month,
+        label: new Date(`${month}-15T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+        collected: value.collected,
+        count: value.count,
+      }));
+    const byStylist = new Map<string, number>();
+    for (const ticket of paidTickets) {
+      const name = ticket.stylistName ?? 'Comptoir';
+      byStylist.set(name, (byStylist.get(name) ?? 0) + 1);
+    }
+    const topStylists = [...byStylist.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+    const totalCollected = paidTickets.reduce((sum, t) => sum + ticketTotal(t), 0);
+    return {
+      monthly,
+      topStylists,
+      averageBasketXof: paidTickets.length > 0 ? Math.round(totalCollected / paidTickets.length) : 0,
+    };
+  }, [db.tickets, establishment.id]);
 
   const todayStats = useMemo(() => {
     const estTickets = db.tickets.filter((t) => t.establishmentId === establishment.id);
@@ -401,6 +447,50 @@ export function SalonFinanceView({
           </div>
         </ElevatedCard>
       )}
+
+      {/* Rapports avancés (plan Pro+) — synthèse multi-mois calculée localement */}
+      <FeatureGate
+        feature="reports.advanced"
+        entitlements={getOrganizationEntitlements(db, establishment.organizationId)}
+        role={operatorRole}
+        plans={db.plans}
+      >
+        <div className="space-y-4">
+          <h3 className="text-sm font-bold">Rapports de rentabilité avancés</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <ElevatedCard interactive={false} className="p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted mb-2">Encaissements par mois (6 derniers mois)</p>
+              <div className="space-y-1.5">
+                {advancedStats.monthly.map((row) => (
+                  <div key={row.month} className="flex items-center justify-between text-sm">
+                    <span className="text-ink">{row.label}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatXof(row.collected)} <span className="text-ink">· {row.count} ticket(s)</span>
+                    </span>
+                  </div>
+                ))}
+                {advancedStats.monthly.length === 0 && <p className="text-xs text-ink">Aucun encaissement sur la période.</p>}
+              </div>
+            </ElevatedCard>
+            <ElevatedCard interactive={false} className="p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted mb-2">Collaborateurs les plus actifs (tickets soldés)</p>
+              <div className="space-y-1.5">
+                {advancedStats.topStylists.map((row) => (
+                  <div key={row.name} className="flex items-center justify-between text-sm">
+                    <span>{row.name}</span>
+                    <span className="font-mono tabular-nums text-ink">{row.count} ticket(s)</span>
+                  </div>
+                ))}
+                {advancedStats.topStylists.length === 0 && <p className="text-xs text-ink">Aucune donnée.</p>}
+                <div className="flex items-center justify-between text-sm pt-2 border-t border-line">
+                  <span className="text-ink">Panier moyen encaissé</span>
+                  <span className="font-mono tabular-nums font-semibold">{formatXof(advancedStats.averageBasketXof)}</span>
+                </div>
+              </div>
+            </ElevatedCard>
+          </div>
+        </div>
+      </FeatureGate>
 
       <ModalDialog open={expenseOpen} onClose={() => setExpenseOpen(false)} title="Enregistrer une dépense">
         <form onSubmit={handleAddExpense} className="space-y-4">

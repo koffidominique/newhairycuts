@@ -42,7 +42,13 @@ export const BOOTSTRAP_STATEMENTS: string[] = [
     marketplace_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     advanced_reports_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     visible BOOLEAN NOT NULL DEFAULT TRUE,
-    sort_order INTEGER NOT NULL DEFAULT 0
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    max_manager_accounts INTEGER NOT NULL DEFAULT 1,
+    features TEXT[] NOT NULL DEFAULT '{}',
+    recommended BOOLEAN NOT NULL DEFAULT FALSE,
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    version INTEGER NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.users (
     id TEXT PRIMARY KEY,
@@ -63,6 +69,8 @@ export const BOOTSTRAP_STATEMENTS: string[] = [
     grace_period_days INTEGER NOT NULL DEFAULT 5,
     status TEXT NOT NULL DEFAULT 'active',
     suspension_reason TEXT,
+    subscription_pending_plan_id TEXT,
+    subscription_pending_effective_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE TABLE IF NOT EXISTS ${NEON_SCHEMA}.establishments (
@@ -289,6 +297,15 @@ export const BOOTSTRAP_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_hc_tickets_est_status ON ${NEON_SCHEMA}.tickets(establishment_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_hc_sub_orders_est ON ${NEON_SCHEMA}.marketplace_vendor_sub_orders(establishment_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_hc_audit_created ON ${NEON_SCHEMA}.audit_logs(created_at DESC)`,
+  // Extensions SaaS (Phase 2) — idempotentes pour les bases existantes.
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS max_manager_accounts INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS features TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS recommended BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE ${NEON_SCHEMA}.subscription_plans ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE ${NEON_SCHEMA}.organizations ADD COLUMN IF NOT EXISTS subscription_pending_plan_id TEXT`,
+  `ALTER TABLE ${NEON_SCHEMA}.organizations ADD COLUMN IF NOT EXISTS subscription_pending_effective_at TIMESTAMPTZ`,
 ];
 
 export async function ensureNeonSchema(client: DbClient): Promise<void> {
@@ -364,8 +381,9 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
     for (const p of payload.plans) {
       await client.query(
         `INSERT INTO ${NEON_SCHEMA}.subscription_plans
-          (id, name, description, monthly_price_xof, trial_days, max_establishments, max_staff, marketplace_enabled, advanced_reports_enabled, visible, sort_order)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          (id, name, description, monthly_price_xof, trial_days, max_establishments, max_staff, marketplace_enabled, advanced_reports_enabled, visible, sort_order,
+           max_manager_accounts, features, recommended, archived, version, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW())
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name,
            description = EXCLUDED.description,
@@ -376,7 +394,13 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
            marketplace_enabled = EXCLUDED.marketplace_enabled,
            advanced_reports_enabled = EXCLUDED.advanced_reports_enabled,
            visible = EXCLUDED.visible,
-           sort_order = EXCLUDED.sort_order`,
+           sort_order = EXCLUDED.sort_order,
+           max_manager_accounts = EXCLUDED.max_manager_accounts,
+           features = EXCLUDED.features,
+           recommended = EXCLUDED.recommended,
+           archived = EXCLUDED.archived,
+           version = EXCLUDED.version,
+           updated_at = NOW()`,
         [
           p.id,
           p.name,
@@ -389,6 +413,11 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
           Boolean(p.advancedReportsEnabled),
           Boolean(p.visible),
           Math.round(p.sortOrder),
+          Math.max(1, Math.round(p.maxManagerAccounts ?? 1)),
+          p.features ?? [],
+          Boolean(p.recommended),
+          Boolean(p.archived),
+          Math.max(1, Math.round(p.version ?? 1)),
         ]
       );
     }
@@ -410,8 +439,9 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
     for (const o of payload.organizations) {
       await client.query(
         `INSERT INTO ${NEON_SCHEMA}.organizations
-          (id, name, owner_user_id, subscription_plan_id, subscription_status, subscription_renews_at, grace_period_days, status, suspension_reason, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+          (id, name, owner_user_id, subscription_plan_id, subscription_status, subscription_renews_at, grace_period_days, status, suspension_reason, created_at,
+           subscription_pending_plan_id, subscription_pending_effective_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name,
            subscription_plan_id = EXCLUDED.subscription_plan_id,
@@ -419,7 +449,9 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
            subscription_renews_at = EXCLUDED.subscription_renews_at,
            grace_period_days = EXCLUDED.grace_period_days,
            status = EXCLUDED.status,
-           suspension_reason = EXCLUDED.suspension_reason`,
+           suspension_reason = EXCLUDED.suspension_reason,
+           subscription_pending_plan_id = EXCLUDED.subscription_pending_plan_id,
+           subscription_pending_effective_at = EXCLUDED.subscription_pending_effective_at`,
         [
           o.id,
           o.name,
@@ -431,6 +463,8 @@ export async function saveNeonState(payload: HairyCutDatabase): Promise<{ update
           o.status,
           o.suspensionReason ?? null,
           o.createdAt,
+          o.subscriptionPendingPlanId ?? null,
+          o.subscriptionPendingEffectiveAt ?? null,
         ]
       );
     }

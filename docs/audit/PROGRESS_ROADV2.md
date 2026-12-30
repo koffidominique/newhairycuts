@@ -643,3 +643,113 @@ aucun secret ne transite par le dépôt ni par le chat.
   défini). Reste côté utilisateur : première connexion au chemin généré
   (logs de la fonction), changement du mot de passe, retrait de
   `SUPER_ADMIN_INITIAL_PASSWORD`, et retrait optionnel de `NODE_ENV`.
+
+## Tâches récurrentes & PowerUps (2026-12-30)
+
+- Nouvelle section salon « Tâches & PowerUps » : routines prédéfinies activables
+  (ouverture, nettoyage, inventaire, point caisse…) + tâches personnalisées
+  (fréquence quotidienne/hebdomadaire/mensuelle, assignation, récompense ⚡).
+- Validation d'occurrence par l'opérateur actif : récompense pleine à temps,
+  moitié (arrondi supérieur) en retard ; fenêtre quotidienne = hier +
+  aujourd'hui, hebdo/mensuel = dernière échéance. Solde individuel journalisé
+  (`powerUpLedger`), niveaux (Apprenti → Légende HairyCut), séries de jours,
+  classement d'équipe.
+- Dépense : boost de visibilité 30 ⚡ / 24 h (empilable) — le salon passe en tête
+  de la recherche publique avec le badge « Salon boosté » (portail public).
+- Persistance : collections optionnelles de l'état (`recurringTasks`,
+  `taskCompletions`, `powerUpLedger`, `establishmentBoosts`), backfill à la
+  lecture, schéma d'état serveur étendu, fusion scopée multi-tenant gardée
+  (un ancien client sans ces collections ne les efface pas).
+- Vérifié : typecheck, 121/121 tests (dont `recurringTasks` 14), build, smoke
+  du bundle production (health, statique, 404 JSON).
+
+## Gérant à accès personnalisés + widget PowerUp sticky (2026-12-30)
+
+- Rôle Gérant (`manager`) : le Propriétaire définit ses fonctionnalités depuis
+  l'écran Équipe → « Accès du gérant » (modale groupée par domaine). Les accès
+  sont stockés sur le membre (`customPermissions`, restrictif : jamais au-delà
+  de la matrice du rôle, comme les adhésions serveur). Tableau vide = aucun accès.
+- Effets : navigation du dashboard filtrée pour le gérant selon les sections
+  accordées (retour automatique aux Tâches si la section courante est retirée),
+  POS tenant compte des accès (remises/validation), messagerie et tâches/power-ups
+  toujours ouverts à toute l'équipe. Seul l'owner peut modifier ces accès (audit).
+- La gérante de démo (Cocody, PIN 7777) démarre sans Finances/Équipe/Paramètres.
+- Widget PowerUp sticky collé au bord droit du dashboard salon : solde ⚡,
+  niveau et état du boost. Après l'exécution d'une tâche ou l'achat d'un boost,
+  il jaillit avec le montant (+X / −30 ⚡) puis se replie et se masque sur le
+  côté droit, ne laissant que l'onglet cliquable.
+- Vérifié : typecheck, 133/133 tests (dont `managerPermissions` 12), build,
+  smoke bundle production.
+
+---
+
+## Refonte SaaS — abonnements, entitlements, comptes Gérants (Phases 1–5, branche `arena/63a43989-newhairycuts`)
+
+Contexte : transformation des plans en offre SaaS professionnelle pilotée
+depuis le SuperAdmin (audit §2 → moteur d'entitlements → invitations
+Gérants → UI gatée → catalogue SuperAdmin). Commits : `326d264` (P1),
+`edf5959` (P2), `0b928f2` (P3), `f993424` (P4), `acc46b1` (P5), sur la
+base des commits PowerUps `6420a0d` et Gérant `bc173a8`.
+
+### Phase 1 — Catalogue central (`src/domain/featureCatalog.ts`, `src/domain/entitlements.ts`)
+- 27 `FeatureKey`, plans initiaux : Essai 0 FCFA/14 j (1 salon, 3 staff,
+  1 gérant), Essentiel 9 900 (1 salon, 6 staff, 1 gérant), Pro 29 900
+  recommandé (3 salons, 20 staff, 3 gérants), Réseau 69 900 (15/100/15).
+- `resolvePlanFeatures` : `features` persistées prioritaires, anciens
+  drapeaux `marketplaceEnabled`/`advancedReportsEnabled` en union (compat).
+- Comptage organisation global : propriétaire exclu de `maxStaff`,
+  gérants inclus, suspendus exclus du compteur (jamais supprimés).
+
+### Phase 2 — Moteur serveur (`server/entitlements.ts`)
+- `computeEffectiveSubscription` déplacé sans changement de comportement
+  (ré-exporté depuis `tenantResources.ts`).
+- Quota staff serveur à la création d'opérateur (`QUOTA_EXCEEDED` 403) ;
+  `customPermissions` des memberships appliqués serveur (intersection,
+  tableau vide = rôle complet, Owner jamais restreint).
+- Publication marketplace conditionnée au plan (onboarding + clamp à la
+  fusion `PUT /api/state`) ; croissance au-delà des quotas rejetée à la
+  synchronisation d'état (données existantes jamais rejetées).
+- Paiement : prix déterminé serveur + instantané plan (version/nom) sur la
+  demande ; montant client ignoré. Downgrade **programmé** à la fin de la
+  période payée (application paresseuse : lectures + dunning), upgrade
+  immédiat. Migration 010 additive (colonnes plans/organisations).
+- `GET /api/v1/organizations/:id/entitlements` ; DTO abonnement enrichi.
+
+### Phase 3 — Invitations Gérants (`server/managerInvitations.ts`, migration 011)
+- Jeton CSPRNG, SHA-256 stocké, usage unique, 48 h ; l'invitation pending
+  réserve une place de `maxManagerAccounts` (actifs + pending < limite).
+- Propriétaire uniquement ; `manager.accounts` requis ; acceptation
+  transactionnelle (création de compte ou rattachement authentifié vérifié
+  par e-mail). **Aucun e-mail simulé** : sans prestataire, le lien n'est
+  retourné qu'une fois au propriétaire, qui le transmet.
+- Gestion Owner : suspension/réactivation (sessions révoquées), accès
+  personnalisés restrictifs validés serveur, révocation de sessions — tout
+  journalisé. `countManagerAccountsOnServer` sous bypass RLS explicite.
+
+### Phase 4 — UI gatée
+- `FeatureGate` / `PermissionGate` / `PlanQuotaGate` (verrouillé-owner avec
+  plan requis nommé, masqué-gérant, quota plein motivé).
+- Navigation dynamique (plan × permissions × abonnement), cadenas Owner,
+  redirection protégée, bannière abonnement bloqué avec accès Paramètres
+  conservé pour renouveler.
+- Équipe : panneau « Comptes utilisateurs — Gérants » (invitation, lien
+  copiable, révocation, suspension, accès, sessions) séparé des opérateurs
+  PIN ; jauges de quotas et fonctionnalités dans Paramètres ; rapports
+  avancés gatés Pro+ ; page publique `#/manager-invitation?t=…`.
+
+### Phase 5 — SuperAdmin
+- Éditeur de catalogue complet (prix, quotas dont Gérants, essai, matrice
+  27 fonctionnalités, visible/recommandé/archivé, version + horodatage).
+- Archivage interdit si des organisations utilisent le plan ; chaque
+  modification versionnée et auditée (`PLAN_UPDATED`).
+- In laps de temps : factures figées (plan/montant/période), demandes avec
+  `planVersion`/`planName`, chip « Downgrade programmé » côté Salons.
+
+### Compatibilité production
+- L'état persisté n'est jamais réécrit par le seed : anciens plans lus via
+  les replis (drapeaux legacy + catalogue), `maxManagerAccounts` absent →
+  défaut catalogue. Migrations 010/011 additives et gardées.
+
+### Vérifications
+- 165 tests verts (22 fichiers), typecheck OK, build OK, smoke prod local
+  OK (santé, 401/400 sur les nouvelles routes, accueil 200).

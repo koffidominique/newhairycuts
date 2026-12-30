@@ -134,6 +134,7 @@ const BASE_ROLE_PERMISSIONS: Record<AnyEstablishmentRole, Permission[]> = {
     'inventory.view', 'inventory.update',
     'finance.view', 'finance.expenses.manage', 'finance.reports.view',
     'subscriptions.view', 'subscriptions.manage', 'marketplace.manage',
+    'staff.manager_invite', 'finance.reports.advanced', 'permissions.manage', 'audit.view',
   ],
   manager: [
     'dashboard.view', 'establishment.view', 'establishment.update',

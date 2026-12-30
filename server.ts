@@ -93,7 +93,24 @@ import {
 } from './server/tenantResources.ts';
 
 import {
+  clampMarketplacePublication,
+  findScopedStateQuotaViolation,
+} from './server/entitlements.ts';
+import {
+  acceptManagerInvitationAsUserOnServer,
+  acceptManagerInvitationOnServer,
+  createManagerInvitationOnServer,
+  listManagerInvitationsOnServer,
+  listOrganizationManagersOnServer,
+  previewManagerInvitationOnServer,
+  revokeManagerInvitationOnServer,
+  revokeManagerSessionsOnServer,
+  setManagerCustomPermissionsOnServer,
+  setManagerMembershipActiveOnServer,
+} from './server/managerInvitations.ts';
+import {
   createSubscriptionPaymentRequestOnServer,
+  getOrganizationEntitlementsOnServer,
   getOrganizationSubscription,
   listAllSettlementsForAdmin,
   listSubscriptionPaymentRequestsForAdmin,
@@ -423,6 +440,32 @@ const subscriptionPaymentRequestSchema = z.object({
   amountXof: z.number().int().min(0).max(100_000_000).optional(),
 });
 
+const managerInvitationCreateSchema = z.object({
+  establishmentId: z.string().trim().min(1).max(120),
+  email: z.string().trim().min(3).max(254),
+  customPermissions: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
+});
+
+const managerInvitationTokenSchema = z.object({
+  token: z.string().trim().min(10).max(400),
+});
+
+const managerInvitationAcceptSchema = z.object({
+  token: z.string().trim().min(10).max(400),
+  fullName: z.string().trim().min(2).max(160),
+  password: z.string().min(1).max(200),
+});
+
+const managerMembershipActiveSchema = z.object({
+  establishmentId: z.string().trim().min(1).max(120).nullable().optional(),
+  active: z.boolean(),
+});
+
+const managerPermissionsSchema = z.object({
+  establishmentId: z.string().trim().min(1).max(120),
+  customPermissions: z.array(z.string().trim().min(1).max(80)).max(60),
+});
+
 const subscriptionPaymentReviewSchema = z.object({
   decision: z.enum(['approved', 'rejected']),
   rejectionReason: z.string().trim().max(1000).optional(),
@@ -563,7 +606,10 @@ function sendTenantResult(
 ): void {
   if (!result.ok) {
     const statusCode =
-      result.code === 'FORBIDDEN' || result.code === 'PIN_LOCKED'
+      result.code === 'FORBIDDEN' ||
+      result.code === 'QUOTA_EXCEEDED' ||
+      result.code === 'FEATURE_NOT_INCLUDED' ||
+      result.code === 'PIN_LOCKED'
         ? 403
         : result.code === 'NOT_FOUND'
           ? 404
@@ -651,6 +697,11 @@ const statePayloadSchema = z.object({
   cashSessionOpenByEst: z.record(z.string(), z.unknown()),
   cms: z.record(z.string(), z.unknown()).optional(),
   customerPreferences: z.record(z.string(), z.unknown()).optional(),
+  // Tâches récurrentes & power-ups (optionnels : anciens clients sans ces collections).
+  recurringTasks: z.array(z.record(z.string(), z.unknown())).optional(),
+  taskCompletions: z.array(z.record(z.string(), z.unknown())).optional(),
+  powerUpLedger: z.array(z.record(z.string(), z.unknown())).optional(),
+  establishmentBoosts: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 function isSameOriginOrCustomHeader(req: express.Request): boolean {
@@ -1721,6 +1772,198 @@ async function createApp(): Promise<express.Express> {
     }
   });
 
+  app.get('/api/v1/organizations/:id/entitlements', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await getOrganizationEntitlementsOnServer(db, req.params.id, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/entitlements GET] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // --- Invitations & comptes Gérants (Phase 3) ---
+  // Création d'invitation : réservée au Propriétaire ; le jeton en clair
+  // n'est retourné qu'ici (aucun e-mail simulé sans prestataire configuré).
+  app.post('/api/v1/organizations/:id/manager-invitations', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = managerInvitationCreateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide pour l’invitation.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await createManagerInvitationOnServer(db, req.params.id, toTenantActor(auth), parsed.data);
+      sendTenantResult(res, result, 201);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/manager-invitations POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.get('/api/v1/organizations/:id/manager-invitations', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await listManagerInvitationsOnServer(db, req.params.id, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/manager-invitations GET] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/organizations/:id/manager-invitations/:invitationId/revoke', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await revokeManagerInvitationOnServer(db, req.params.id, req.params.invitationId, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/manager-invitations/:invitationId/revoke POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // Aperçu public par jeton (aucune donnée sensible) + acceptations.
+  app.post('/api/v1/manager-invitations/preview', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const parsed = managerInvitationTokenSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Jeton manquant.' });
+      return;
+    }
+    try {
+      const result = await previewManagerInvitationOnServer(db, parsed.data.token);
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/manager-invitations/preview POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/manager-invitations/accept', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const parsed = managerInvitationAcceptSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide pour l’acceptation.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await acceptManagerInvitationOnServer(db, parsed.data.token, {
+        fullName: parsed.data.fullName,
+        password: parsed.data.password,
+      });
+      sendTenantResult(res, result, 201);
+    } catch (err) {
+      console.error('[api/v1/manager-invitations/accept POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/manager-invitations/accept-authenticated', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = managerInvitationTokenSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Jeton manquant.' });
+      return;
+    }
+    try {
+      const result = await acceptManagerInvitationAsUserOnServer(db, parsed.data.token, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/manager-invitations/accept-authenticated POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  // Gestion des comptes Gérants par le Propriétaire.
+  app.get('/api/v1/organizations/:id/managers', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await listOrganizationManagersOnServer(db, req.params.id, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/managers GET] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/organizations/:id/managers/:userId/active', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = managerMembershipActiveSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await setManagerMembershipActiveOnServer(
+        db, req.params.id, req.params.userId, parsed.data.establishmentId ?? null, parsed.data.active, toTenantActor(auth)
+      );
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/managers/:userId/active POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/organizations/:id/managers/:userId/permissions', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    const parsed = managerPermissionsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'INVALID_PAYLOAD', message: 'Payload invalide.', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await setManagerCustomPermissionsOnServer(
+        db, req.params.id, req.params.userId, parsed.data.establishmentId, parsed.data.customPermissions, toTenantActor(auth)
+      );
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/managers/:userId/permissions POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/v1/organizations/:id/managers/:userId/revoke-sessions', async (req, res) => {
+    const db = getRuntimeDatabase();
+    if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
+    const auth = await resolveRequestAuth(req);
+    if (!auth || auth.kind !== 'user') { res.status(401).json({ ok: false, reason: 'UNAUTHORIZED' }); return; }
+    try {
+      const result = await revokeManagerSessionsOnServer(db, req.params.id, req.params.userId, toTenantActor(auth));
+      sendTenantResult(res, result);
+    } catch (err) {
+      console.error('[api/v1/organizations/:id/managers/:userId/revoke-sessions POST] error:', err instanceof Error ? err.message : 'unknown');
+      res.status(503).json({ ok: false, reason: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+
   app.post('/api/v1/organizations/:id/subscription/payment-requests', async (req, res) => {
     const db = getRuntimeDatabase();
     if (!db) { res.status(503).json({ ok: false, reason: 'DATABASE_NOT_CONFIGURED' }); return; }
@@ -2635,6 +2878,20 @@ async function createApp(): Promise<express.Express> {
         }
         const scope = computeLegacyScope(current.payload, auth.user.id, auth.accessContext.memberships);
         toSave = mergeScopedState(current.payload, incoming, scope);
+        // Gardes plan serveur sur la synchronisation d'état : croissance
+        // au-delà des quotas rejetée, publication marketplace forcée selon
+        // le plan (le navigateur ne fait jamais foi).
+        const quotaViolation = findScopedStateQuotaViolation(current.payload, toSave, scope.organizationIds);
+        if (quotaViolation) {
+          res.status(403).json({
+            ok: false,
+            reason: quotaViolation.code,
+            code: quotaViolation.code,
+            message: quotaViolation.message,
+          });
+          return;
+        }
+        clampMarketplacePublication(toSave);
       }
       const result = await saveNeonState(toSave);
       res.status(200).json({ ok: true, updatedAt: result.updatedAt });

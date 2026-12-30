@@ -42,7 +42,11 @@ export type Permission =
   | 'finance.reports.view'
   | 'subscriptions.view'
   | 'subscriptions.manage'
-  | 'marketplace.manage';
+  | 'marketplace.manage'
+  | 'staff.manager_invite'
+  | 'finance.reports.advanced'
+  | 'permissions.manage'
+  | 'audit.view';
 
 export type SubscriptionPlanId = 'trial' | 'essentiel' | 'pro' | 'reseau';
 
@@ -107,6 +111,9 @@ export interface Organization {
   subscriptionStatus: SubscriptionStatus;
   subscriptionRenewsAt: string;
   gracePeriodDays: number;
+  /** Plan cible d'un downgrade programmé (prend effet à subscriptionPendingEffectiveAt). */
+  subscriptionPendingPlanId?: SubscriptionPlanId;
+  subscriptionPendingEffectiveAt?: string;
   status: 'active' | 'suspended';
   suspensionReason?: string;
   createdAt: string;
@@ -169,6 +176,13 @@ export interface StaffMember {
   pinHash: string;
   failedPinAttempts: number;
   pinLocked: boolean;
+  /**
+   * Accès personnalisés définis par le Propriétaire — en pratique pour le rôle
+   * Gérant (« manager ») : quand ce tableau est défini, il restreint la matrice
+   * du rôle (principe du moindre privilège, comme les customPermissions des
+   * adhésions serveur). Un tableau vide = aucun accès.
+   */
+  customPermissions?: Permission[];
   serviceCommissionRate: number; // integer %
   productCommissionRate: number; // integer %
   active: boolean;
@@ -395,6 +409,40 @@ export interface MarketplaceOrder {
   createdAt: string;
 }
 
+/**
+ * Identifiants stables des fonctionnalités des forfaits SaaS.
+ * Distincts des permissions métier (rôles) et des quotas quantitatifs :
+ * l'accès effectif = abonnement actif + fonctionnalité du plan + rôle + périmètre.
+ */
+export type FeatureKey =
+  | 'dashboard.basic'
+  | 'pos'
+  | 'tickets'
+  | 'cash.closing'
+  | 'services.management'
+  | 'customers.management'
+  | 'booking'
+  | 'queue'
+  | 'team.basic'
+  | 'manager.accounts'
+  | 'team.advanced'
+  | 'planning.advanced'
+  | 'commissions'
+  | 'inventory.basic'
+  | 'inventory.advanced'
+  | 'finance.basic'
+  | 'finance.advanced'
+  | 'reports.advanced'
+  | 'marketplace'
+  | 'customer.loyalty'
+  | 'marketing.campaigns'
+  | 'exports'
+  | 'multi.establishment'
+  | 'network.analytics'
+  | 'permissions.custom'
+  | 'audit.advanced'
+  | 'support.priority';
+
 export interface SubscriptionPlan {
   id: SubscriptionPlanId;
   name: string;
@@ -403,9 +451,24 @@ export interface SubscriptionPlan {
   trialDays: number;
   maxEstablishments: number;
   maxStaff: number;
+  /** Comptes Gérants actifs maximum (les invitations en attente réservent une place). */
+  maxManagerAccounts: number;
+  /**
+   * Fonctionnalités incluses (catalogue central). Absent = défaut du catalogue
+   * pour cet identifiant de plan ; les anciens drapeaux marketplaceEnabled /
+   * advancedReportsEnabled restent lus comme compatibilité (voir resolvePlanFeatures).
+   */
+  features?: FeatureKey[];
   marketplaceEnabled: boolean;
   advancedReportsEnabled: boolean;
   visible: boolean;
+  /** Plan mis en avant commercialement (« recommandé »). */
+  recommended?: boolean;
+  /** Archivé : non sélectionnable pour une nouvelle souscription, historique conservé. */
+  archived?: boolean;
+  /** Version de configuration commerciale (incrémentée à chaque modification SuperAdmin). */
+  version?: number;
+  updatedAt?: string;
   sortOrder: number;
 }
 
@@ -414,6 +477,9 @@ export interface ManualSubscriptionPaymentRequest {
   organizationId: string;
   organizationName: string;
   requestedPlanId: SubscriptionPlanId;
+  /** Instantané serveur (prix et version du plan au moment de la demande) — jamais fourni par le client. */
+  planVersion?: number;
+  planName?: string;
   amountXof: number;
   provider: 'wave' | 'orange_money' | 'mtn_momo' | 'virement';
   paymentReference: string;
@@ -551,6 +617,81 @@ export interface CustomerPreferences {
   favoriteProductIds: string[];
 }
 
+export type TaskRecurrence = 'daily' | 'weekly' | 'monthly';
+
+/** Modèle de routine prédéfini proposé aux salons (activable en un clic). */
+export interface RecurringTaskTemplate {
+  id: string;
+  title: string;
+  description: string;
+  recurrence: TaskRecurrence;
+  /** Jour de semaine pour les tâches hebdomadaires : 0 = dimanche … 6 = samedi (convention Date.getDay()). */
+  weekday?: number;
+  /** Jour du mois (1..28) pour les tâches mensuelles. */
+  dayOfMonth?: number;
+  powerUpsReward: number;
+}
+
+/** Une tâche récurrente d'un établissement (issue d'un modèle ou créée sur mesure). */
+export interface RecurringTask {
+  id: string;
+  establishmentId: string;
+  title: string;
+  description: string;
+  recurrence: TaskRecurrence;
+  weekday?: number;
+  dayOfMonth?: number;
+  /** Membre assigné ; absent = toute l'équipe peut valider. */
+  assigneeStaffId?: string;
+  /** PowerUps ⚡ gagnés par une validation à temps (moitié, arrondie au supérieur, si en retard). */
+  powerUpsReward: number;
+  templateId?: string;
+  active: boolean;
+  createdByStaffId?: string;
+  createdAt: string;
+}
+
+/** Validation d'une occurrence datée d'une tâche récurrente, par un membre de l'équipe. */
+export interface TaskCompletion {
+  id: string;
+  taskId: string;
+  establishmentId: string;
+  /** Date d'échéance de l'occurrence validée (yyyy-mm-dd). */
+  occurrenceDate: string;
+  completedByStaffId: string;
+  completedAt: string;
+  onTime: boolean;
+  powerUpsEarned: number;
+}
+
+export type PowerUpLedgerKind = 'task_reward' | 'boost_purchase';
+
+/** Écriture du portefeuille PowerUp d'un opérateur (solde = somme des écritures). */
+export interface PowerUpLedgerEntry {
+  id: string;
+  staffId: string;
+  establishmentId: string;
+  kind: PowerUpLedgerKind;
+  /** Positif : gain ; négatif : dépense. */
+  amount: number;
+  balanceAfter: number;
+  label: string;
+  taskCompletionId?: string;
+  boostId?: string;
+  createdAt: string;
+}
+
+/** Boost de visibilité d'un établissement, acheté avec les PowerUps d'un opérateur. */
+export interface EstablishmentBoost {
+  id: string;
+  establishmentId: string;
+  activatedByStaffId: string;
+  activatedAt: string;
+  expiresAt: string;
+  costPowerUps: number;
+  durationHours: number;
+}
+
 export interface HairyCutDatabase {
   users: UserAccount[];
   organizations: Organization[];
@@ -574,6 +715,12 @@ export interface HairyCutDatabase {
   notifications: AppNotification[];
   platformSettings: PlatformSettings;
   idempotencyKeys: string[];
+  /** Tâches récurrentes, validations, portefeuille PowerUp et boosts de visibilité.
+   *  Optionnels : les états persistés antérieurs ne les contiennent pas (backfill à la lecture). */
+  recurringTasks?: RecurringTask[];
+  taskCompletions?: TaskCompletion[];
+  powerUpLedger?: PowerUpLedgerEntry[];
+  establishmentBoosts?: EstablishmentBoost[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
   cms?: SiteCmsContent;
   customerPreferences?: CustomerPreferences;
@@ -594,6 +741,7 @@ export type SalonNavSection =
   | 'boutique'
   | 'chat'
   | 'queue'
+  | 'tasks'
   | 'onboarding'
   | 'settings';
 export type AdminNavSection =

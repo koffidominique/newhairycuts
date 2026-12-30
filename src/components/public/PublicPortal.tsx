@@ -22,6 +22,7 @@ import {
   BookOpen,
   Globe,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import type {
   AppUniverse,
@@ -54,6 +55,7 @@ import {
   getEffectiveCustomerPreferences,
   toggleFavoriteProduct,
   toggleFavoriteSalon,
+  isSalonBoosted,
 } from '../../services/hairycutStore';
 import { PWAInstallButton } from '../shared/PWAControls';
 import { BrandLogo } from '../shared/BrandLogo';
@@ -168,10 +170,13 @@ export function PublicPortal({
   const [checkoutPhone, setCheckoutPhone] = useState(clientPrefs.phone);
   const [checkoutAddress, setCheckoutAddress] = useState(clientPrefs.address);
 
-  const publishedSalons = useMemo(
-    () => db.establishments.filter((e) => e.isPublished && e.status === 'active'),
-    [db.establishments]
-  );
+  const publishedSalons = useMemo(() => {
+    const published = db.establishments.filter((e) => e.isPublished && e.status === 'active');
+    // Le boost de visibilité (acheté avec les PowerUps du salon) passe en tête des résultats.
+    return [...published].sort(
+      (a, b) => Number(isSalonBoosted(db, b.id)) - Number(isSalonBoosted(db, a.id))
+    );
+  }, [db.establishments, db.establishmentBoosts]);
 
   const communes = useMemo(() => {
     const set = new Set(publishedSalons.map((s) => s.commune));
@@ -643,6 +648,7 @@ export function PublicPortal({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   {publishedSalons.map((salon) => {
                     const srvCount = db.services.filter((s) => s.establishmentId === salon.id && s.active).length;
+                    const boosted = isSalonBoosted(db, salon.id);
                     const minPrice = Math.min(
                       ...db.services
                         .filter((s) => s.establishmentId === salon.id && s.active)
@@ -657,12 +663,17 @@ export function PublicPortal({
                           setTab('salon_detail');
                         }}
                       >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-surface">
+                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface">
                           <SafeImage
                             src={salon.imageUrl}
                             alt={salon.name}
                             className="w-full h-full transition-transform duration-300 hover:scale-105"
                           />
+                          {boosted && (
+                            <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-gold px-2.5 py-1 text-[11px] font-bold text-night shadow">
+                              <Zap className="h-3 w-3" /> Salon boosté
+                            </span>
+                          )}
                         </div>
                         <div className="p-5 flex-1 flex flex-col">
                           <div className="flex items-center gap-2 text-xs text-ink">
@@ -1031,6 +1042,7 @@ export function PublicPortal({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   {filteredSalons.map((salon) => {
                     const services = db.services.filter((s) => s.establishmentId === salon.id && s.active);
+                    const boosted = isSalonBoosted(db, salon.id);
                     return (
                       <ElevatedCard
                         key={salon.id}
@@ -1040,8 +1052,13 @@ export function PublicPortal({
                           setTab('salon_detail');
                         }}
                       >
-                        <div className="aspect-[4/3] w-full overflow-hidden">
+                        <div className="relative aspect-[4/3] w-full overflow-hidden">
                           <SafeImage src={salon.imageUrl} alt={salon.name} className="w-full h-full" />
+                          {boosted && (
+                            <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-gold px-2.5 py-1 text-[11px] font-bold text-night shadow">
+                              <Zap className="h-3 w-3" /> Salon boosté
+                            </span>
+                          )}
                         </div>
                         <div className="p-5 flex-1 flex flex-col">
                           <p className="text-xs text-ink">
