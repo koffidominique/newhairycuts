@@ -128,7 +128,7 @@ export async function getAdminAuthStatus(): Promise<{
   return {
     neonAvailable: true,
     configured: Boolean(res.rows[0]?.exists),
-    envOverride: false,
+    envOverride: Boolean(getPrivateAdminPath()),
   };
 }
 
