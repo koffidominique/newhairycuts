@@ -3515,19 +3515,22 @@ function toOrganizationSubscriptionDto(
   };
 }
 
-/** Nombre de comptes Gérants actifs de l'organisation (memberships distincts). */
-async function countManagerAccountsOnServer(
+/** Nombre de comptes Gérants actifs de l'organisation (memberships distincts). Exporté pour les invitations. */
+export async function countManagerAccountsOnServer(
   db: Database,
   organizationId: string
 ): Promise<number | undefined> {
   try {
-    const res = await db.query<{ c: number }>(
-      `SELECT COUNT(DISTINCT user_id)::int AS c
-       FROM ${NEON_SCHEMA}.user_tenant_memberships
-       WHERE organization_id = $1 AND role_code = 'manager' AND active = TRUE`,
-      [organizationId]
-    );
-    return Number(res.rows[0]?.c ?? 0);
+    return await db.withTransaction(async (client) => {
+      await client.query("SELECT set_config('hairycut_app.bypass_rls', 'on', true)");
+      const res = await client.query<{ c: number }>(
+        `SELECT COUNT(DISTINCT user_id)::int AS c
+         FROM ${NEON_SCHEMA}.user_tenant_memberships
+         WHERE organization_id = $1 AND role_code = 'manager' AND active = TRUE`,
+        [organizationId]
+      );
+      return Number(res.rows[0]?.c ?? 0);
+    });
   } catch {
     return undefined;
   }

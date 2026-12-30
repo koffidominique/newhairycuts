@@ -105,6 +105,8 @@ export function describeTenantApiError(code?: string): string {
     INVALID_TRANSITION: 'Cette action n’est plus possible dans l’état actuel.',
     PRODUCT_UNAVAILABLE: 'Un produit du panier n’est plus disponible à la vente.',
     INSUFFICIENT_STOCK: 'Stock insuffisant pour un produit du panier.',
+    QUOTA_EXCEEDED: 'Quota du plan atteint. Passez à un plan supérieur pour continuer.',
+    FEATURE_NOT_INCLUDED: 'Cette fonctionnalité n’est pas incluse dans votre plan. Passez à un plan supérieur.',
     DATABASE_NOT_CONFIGURED: 'Service indisponible (base non configurée).',
     DATABASE_UNAVAILABLE: 'Service momentanément indisponible. Réessayez dans un instant.',
     FORBIDDEN_ORIGIN: 'Requête refusée pour des raisons de sécurité.',
@@ -148,6 +150,20 @@ async function apiSend<T>(method: 'POST' | 'PATCH', path: string, token: string,
       'Content-Type': 'application/json',
       'X-Requested-With': 'hairycut-app',
       Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as ApiErrorBody & Record<string, unknown>;
+  if (!res.ok || !data.ok) throw toError(data as ApiErrorBody);
+  return data as T;
+}
+
+async function apiPostPublic<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'hairycut-app',
     },
     body: JSON.stringify(body),
   });
@@ -661,6 +677,137 @@ export async function fetchOrganizationEntitlements(
   organizationId: string
 ): Promise<{ entitlements: OrganizationEntitlementsDto }> {
   return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/entitlements`, token);
+}
+
+export interface ManagerInvitationDto {
+  id: string;
+  organizationId: string;
+  establishmentId: string;
+  email: string;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  customPermissions: string[];
+  expiresAt: string;
+  createdAt: string;
+  acceptedAt: string | null;
+}
+
+export interface ManagerInvitationPreviewDto {
+  organizationName: string;
+  establishmentName: string;
+  email: string;
+  status: ManagerInvitationDto['status'];
+  expiresAt: string;
+}
+
+export interface ManagerSummaryDto {
+  userId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  userStatus: string;
+  memberships: {
+    membershipId: string;
+    establishmentId: string;
+    establishmentName: string;
+    customPermissions: string[];
+    active: boolean;
+  }[];
+}
+
+export async function createManagerInvitation(
+  token: string,
+  organizationId: string,
+  input: { establishmentId: string; email: string; customPermissions?: string[] }
+): Promise<{ invitation: ManagerInvitationDto; token: string }> {
+  return apiSend('POST', `/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations`, token, input);
+}
+
+export async function listManagerInvitations(
+  token: string,
+  organizationId: string
+): Promise<{ invitations: ManagerInvitationDto[] }> {
+  return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations`, token);
+}
+
+export async function revokeManagerInvitation(
+  token: string,
+  organizationId: string,
+  invitationId: string
+): Promise<{ invitation: ManagerInvitationDto }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/manager-invitations/${encodeURIComponent(invitationId)}/revoke`,
+    token,
+    {}
+  );
+}
+
+export async function previewManagerInvitation(
+  invitationToken: string
+): Promise<{ preview: ManagerInvitationPreviewDto }> {
+  return apiPostPublic('/api/v1/manager-invitations/preview', { token: invitationToken });
+}
+
+export async function acceptManagerInvitation(
+  invitationToken: string,
+  input: { fullName: string; password: string }
+): Promise<{ userId: string; email: string }> {
+  return apiPostPublic('/api/v1/manager-invitations/accept', { token: invitationToken, ...input });
+}
+
+export async function acceptManagerInvitationAuthenticated(
+  token: string,
+  invitationToken: string
+): Promise<{ userId: string; email: string }> {
+  return apiSend('POST', '/api/v1/manager-invitations/accept-authenticated', token, { token: invitationToken });
+}
+
+export async function fetchOrganizationManagers(
+  token: string,
+  organizationId: string
+): Promise<{ managers: ManagerSummaryDto[] }> {
+  return apiGet(`/api/v1/organizations/${encodeURIComponent(organizationId)}/managers`, token);
+}
+
+export async function setManagerMembershipActive(
+  token: string,
+  organizationId: string,
+  userId: string,
+  input: { establishmentId: string | null; active: boolean }
+): Promise<{ ok: true }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/managers/${encodeURIComponent(userId)}/active`,
+    token,
+    input
+  );
+}
+
+export async function setManagerCustomPermissions(
+  token: string,
+  organizationId: string,
+  userId: string,
+  input: { establishmentId: string; customPermissions: string[] }
+): Promise<{ ok: true }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/managers/${encodeURIComponent(userId)}/permissions`,
+    token,
+    input
+  );
+}
+
+export async function revokeManagerSessions(
+  token: string,
+  organizationId: string,
+  userId: string
+): Promise<{ ok: true }> {
+  return apiSend(
+    'POST',
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/managers/${encodeURIComponent(userId)}/revoke-sessions`,
+    token,
+    {}
+  );
 }
 
 export async function createSubscriptionPaymentRequestViaApi(
