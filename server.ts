@@ -15,7 +15,7 @@ import {
 } from './server/neonDb.ts';
 import {
   checkAuthRateLimit,
-  claimInitialAdmin,
+  changeAdminPassword,
   getAdminAuthStatus,
   loginAdmin,
   resetAuthRateLimit,
@@ -157,6 +157,11 @@ const authCredentialsSchema = z.object({
 
 const verifyRouteSchema = z.object({
   path: z.string().min(1).max(200),
+});
+
+const changeAdminPasswordSchema = z.object({
+  currentPassword: z.string().min(8).max(200),
+  newPassword: z.string().min(12).max(200),
 });
 
 const registerUserSchema = z.object({
@@ -737,35 +742,6 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/claim', async (req, res) => {
-    if (!isSameOriginOrCustomHeader(req)) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN_ORIGIN' });
-      return;
-    }
-    const clientKey = `claim:${req.ip || 'unknown'}`;
-    if (!checkAuthRateLimit(clientKey)) {
-      res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
-      return;
-    }
-    const parsed = authCredentialsSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ ok: false, reason: 'WEAK_PASSWORD' });
-      return;
-    }
-    try {
-      const result = await claimInitialAdmin(parsed.data.email, parsed.data.password);
-      if (!result.ok) {
-        const statusCode = result.code === 'NEON_UNAVAILABLE' ? 503 : 409;
-        res.status(statusCode).json({ ok: false, reason: result.code });
-        return;
-      }
-      resetAuthRateLimit(clientKey);
-      res.status(201).json({ ok: true, token: result.token, email: result.email, role: 'super_admin' });
-    } catch {
-      res.status(503).json({ ok: false, reason: 'NEON_UNAVAILABLE' });
-    }
-  });
-
   app.post('/api/auth/login', async (req, res) => {
     if (!isSameOriginOrCustomHeader(req)) {
       res.status(403).json({ ok: false, reason: 'FORBIDDEN_ORIGIN' });
@@ -791,6 +767,45 @@ async function startServer() {
       }
       resetAuthRateLimit(clientKey);
       res.status(200).json({ ok: true, token: result.token, email: result.email, role: 'super_admin' });
+    } catch {
+      res.status(503).json({ ok: false, reason: 'NEON_UNAVAILABLE' });
+    }
+  });
+
+  app.post('/api/auth/password', async (req, res) => {
+    if (!isSameOriginOrCustomHeader(req)) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const clientKey = `password-change:${req.ip || 'unknown'}`;
+    if (!checkAuthRateLimit(clientKey)) {
+      res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
+      return;
+    }
+    const parsed = changeAdminPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, reason: 'WEAK_PASSWORD' });
+      return;
+    }
+    const session = await verifyBearerSession(req.get('authorization')).catch(() => null);
+    if (!session || session.role !== 'super_admin') {
+      res.status(401).json({ ok: false, reason: 'INVALID_SESSION' });
+      return;
+    }
+    try {
+      const result = await changeAdminPassword(
+        req.get('authorization'),
+        parsed.data.currentPassword,
+        parsed.data.newPassword
+      );
+      if (!result.ok) {
+        const statusCode = result.code === 'NEON_UNAVAILABLE' ? 503
+          : result.code === 'SAME_PASSWORD' ? 400 : 401;
+        res.status(statusCode).json({ ok: false, reason: result.code });
+        return;
+      }
+      resetAuthRateLimit(clientKey);
+      res.status(200).json({ ok: true });
     } catch {
       res.status(503).json({ ok: false, reason: 'NEON_UNAVAILABLE' });
     }

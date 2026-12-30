@@ -20,6 +20,7 @@ import {
   LogOut,
   FileText,
   Inbox,
+  LockKeyhole,
 } from 'lucide-react';
 import type {
   AdminNavSection,
@@ -51,6 +52,7 @@ import { SuperadminCmsPanel } from './SuperadminCmsPanel';
 import { InternalChat } from '../shared/InternalChat';
 import { SalonApplicationsPanel } from './SalonApplicationsPanel';
 import { fetchAdminSalonApplications } from '../../services/salonApplicationsClient';
+import { changeAdminPassword } from '../../services/authClient';
 
 const ADMIN_NAV: { id: AdminNavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Vue globale', icon: LayoutDashboard },
@@ -163,6 +165,42 @@ export function SuperadminPortal({
   const [retryBusy, setRetryBusy] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyBusy, setReplyBusy] = useState<string | null>(null);
+  const [currentAdminPassword, setCurrentAdminPassword] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  async function handleAdminPasswordChange(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setPasswordError(null);
+    if (!authToken) {
+      setPasswordError('Session Webmaster introuvable. Reconnectez-vous.');
+      return;
+    }
+    if (newAdminPassword.length < 12) {
+      setPasswordError('Le nouveau mot de passe doit contenir au moins 12 caractères.');
+      return;
+    }
+    if (newAdminPassword !== confirmAdminPassword) {
+      setPasswordError('La confirmation du nouveau mot de passe ne correspond pas.');
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      const result = await changeAdminPassword(authToken, currentAdminPassword, newAdminPassword);
+      if (!result.ok) {
+        setPasswordError(result.error);
+        return;
+      }
+      setCurrentAdminPassword('');
+      setNewAdminPassword('');
+      setConfirmAdminPassword('');
+      onNotify('Mot de passe Webmaster modifié. Les autres sessions ont été révoquées.', 'success');
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
 
   async function handleReviewSubscriptionPayment(
     requestId: string,
@@ -1307,6 +1345,68 @@ export function SuperadminPortal({
 
             {section === 'settings' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <ElevatedCard interactive={false} className="p-6 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-xl bg-surface-2 p-2.5 text-ink">
+                      <LockKeyhole className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold">Sécurité du compte Webmaster</h2>
+                      <p className="mt-1 text-xs text-ink">
+                        Connecté en tant que {adminEmail || 'administrateur'}. Le nouveau mot de passe doit comporter au moins 12 caractères.
+                      </p>
+                    </div>
+                  </div>
+                  <form onSubmit={handleAdminPasswordChange} className="space-y-3">
+                    <div>
+                      <label className={LABEL_CLASS}>Mot de passe actuel</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="current-password"
+                        value={currentAdminPassword}
+                        onChange={(e) => setCurrentAdminPassword(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Nouveau mot de passe</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={12}
+                        autoComplete="new-password"
+                        value={newAdminPassword}
+                        onChange={(e) => setNewAdminPassword(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Confirmer le nouveau mot de passe</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={12}
+                        autoComplete="new-password"
+                        value={confirmAdminPassword}
+                        onChange={(e) => setConfirmAdminPassword(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    {passwordError && (
+                      <p role="alert" className="text-xs font-medium text-ink">{passwordError}</p>
+                    )}
+                    <MotionButton
+                      type="submit"
+                      variant="accent"
+                      disabled={passwordBusy || !authToken}
+                      className="w-full"
+                    >
+                      {passwordBusy ? 'Modification en cours…' : 'Mettre à jour le mot de passe'}
+                    </MotionButton>
+                  </form>
+                </ElevatedCard>
                 <ElevatedCard interactive={false} className="p-6 space-y-4">
                   <h2 className="text-lg font-bold">Paramètres globaux de la plateforme</h2>
                   <div>
