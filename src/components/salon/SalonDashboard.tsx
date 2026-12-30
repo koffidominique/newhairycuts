@@ -8,6 +8,7 @@ import {
   Users,
   UserCheck,
   ListOrdered,
+  ListChecks,
   Package,
   Wallet,
   Store,
@@ -82,6 +83,7 @@ import {
   recordSubOrderPaymentLocal,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
+  countPendingTaskOccurrences,
 } from '../../services/hairycutStore';
 import {
   createSettlementViaApi,
@@ -106,6 +108,7 @@ import {
 import { SalonPosView } from './SalonPosView';
 import { InternalChat } from '../shared/InternalChat';
 import { SalonQueueView } from './SalonQueueView';
+import { SalonTasksView } from './SalonTasksView';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
 import { SalonOnboardingWizard } from './SalonOnboardingWizard';
@@ -137,6 +140,7 @@ const NAV_ITEMS: { id: SalonNavSection; label: string; icon: React.ComponentType
   { id: 'tickets', label: 'Tickets', icon: Receipt },
   { id: 'calendar', label: 'Booking & RDV', icon: Calendar },
   { id: 'queue', label: "File d'attente", icon: ListOrdered },
+  { id: 'tasks', label: 'Tâches & PowerUps', icon: ListChecks },
   { id: 'services', label: 'Prestations', icon: Scissors },
   { id: 'customers', label: 'Clients', icon: Users },
   { id: 'team', label: 'Équipe', icon: UserCheck },
@@ -768,6 +772,8 @@ export function SalonDashboard({
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
+          const tasksPending =
+            item.id === 'tasks' ? countPendingTaskOccurrences(db, establishment.id, todayIsoDate()) : 0;
           return (
             <button
               key={item.id}
@@ -787,6 +793,14 @@ export function SalonDashboard({
               {item.id === 'chat' && chatUnread > 0 && (
                 <span className="ml-auto shrink-0 min-w-5 h-5 px-1 rounded-full bg-gold text-night text-[11px] font-bold flex items-center justify-center">
                   {chatUnread}
+                </span>
+              )}
+              {item.id === 'tasks' && tasksPending > 0 && (
+                <span
+                  className="ml-auto shrink-0 min-w-5 h-5 px-1 rounded-full bg-gold text-night text-[11px] font-bold flex items-center justify-center"
+                  title={`${tasksPending} tâche(s) en retard ou à accomplir`}
+                >
+                  {tasksPending}
                 </span>
               )}
             </button>
@@ -1587,6 +1601,25 @@ export function SalonDashboard({
                   db={db}
                   establishment={establishment}
                   authToken={userToken ?? null}
+                  onNotify={onNotify}
+                />
+              </div>
+            )}
+
+            {section === 'tasks' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-lg font-bold">Tâches récurrentes & PowerUps</h2>
+                  <p className="text-xs text-ink mt-0.5">
+                    Validez les routines du salon, gagnez des PowerUps ⚡ et dépensez-les pour mettre votre salon en tête
+                    de la recherche publique.
+                  </p>
+                </div>
+                <SalonTasksView
+                  db={db}
+                  establishment={establishment}
+                  operatorId={activeOperator.id}
+                  onUpdateDb={onUpdateDb}
                   onNotify={onNotify}
                 />
               </div>

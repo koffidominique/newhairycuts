@@ -12,6 +12,12 @@ import type {
   EstablishmentRole,
   ExpenseRecord,
   HairyCutDatabase,
+  EstablishmentBoost,
+  PowerUpLedgerEntry,
+  RecurringTask,
+  RecurringTaskTemplate,
+  TaskCompletion,
+  TaskRecurrence,
   MarketplaceOrder,
   OrderStatus,
   PaymentEntry,
@@ -88,6 +94,11 @@ export function loadDatabase(): HairyCutDatabase {
       saveDatabase(seed);
       return seed;
     }
+    // Backfill des collections récentes (tâches récurrentes & power-ups) pour les états antérieurs.
+    parsed.recurringTasks ??= [];
+    parsed.taskCompletions ??= [];
+    parsed.powerUpLedger ??= [];
+    parsed.establishmentBoosts ??= [];
     return parsed;
   } catch {
     return createSeedDatabase();
@@ -2088,3 +2099,532 @@ export function toggleFavoriteProduct(db: HairyCutDatabase, productId: string): 
 
 
 
+
+/* =============================================================================
+ * Tâches récurrentes & PowerUps
+ *
+ * Chaque validation d'une occurrence de tâche récurrente rapporte des
+ * PowerUps ⚡ à l'opérateur qui l'a accomplie (solde individuel, journalisé
+ * dans powerUpLedger). Ces PowerUps se dépensent pour acheter un boost de
+ * visibilité de l'établissement : le salon apparaît alors en tête de la
+ * recherche publique, avec un badge « Salon boosté », pendant 24 h
+ * (les achats successifs prolongent la durée restante).
+ * ========================================================================== */
+
+export const VISIBILITY_BOOST_COST_POWERUPS = 30;
+export const VISIBILITY_BOOST_DURATION_HOURS = 24;
+
+export const POWERUP_LEVELS: { minEarned: number; label: string }[] = [
+  { minEarned: 0, label: 'Apprenti' },
+  { minEarned: 50, label: 'Confirmé' },
+  { minEarned: 150, label: 'Expert' },
+  { minEarned: 300, label: 'Star du salon' },
+  { minEarned: 600, label: 'Maître des routines' },
+  { minEarned: 1000, label: 'Légende HairyCut' },
+];
+
+export const TASK_TEMPLATES: RecurringTaskTemplate[] = [
+  {
+    id: 'tpl_ouverture',
+    title: 'Ouverture du salon',
+    description: 'Postes préparés, accueil prêt et planning du jour vérifié avant l’arrivée des clients.',
+    recurrence: 'daily',
+    powerUpsReward: 3,
+  },
+  {
+    id: 'tpl_nettoyage',
+    title: 'Nettoyage & désinfection',
+    description: 'Sols, postes de travail, sanitaires et linge remis en état de service.',
+    recurrence: 'daily',
+    powerUpsReward: 4,
+  },
+  {
+    id: 'tpl_stock_alertes',
+    title: 'Contrôle des alertes stock',
+    description: 'Revue des produits en alerte et signalement des réassorts nécessaires.',
+    recurrence: 'daily',
+    powerUpsReward: 4,
+  },
+  {
+    id: 'tpl_point_caisse',
+    title: 'Point caisse du soir',
+    description: 'Rapprochement des encaissements du jour et signalement de tout écart.',
+    recurrence: 'daily',
+    powerUpsReward: 5,
+  },
+  {
+    id: 'tpl_inventaire',
+    title: 'Inventaire hebdomadaire',
+    description: 'Comptage des produits de la boutique et ajustement des quantités en stock.',
+    recurrence: 'weekly',
+    weekday: 6,
+    powerUpsReward: 12,
+  },
+  {
+    id: 'tpl_reseaux_sociaux',
+    title: 'Contenu réseaux sociaux',
+    description: 'Publication d’une réalisation du salon et réponse aux messages reçus.',
+    recurrence: 'weekly',
+    weekday: 3,
+    powerUpsReward: 10,
+  },
+  {
+    id: 'tpl_reunion_equipe',
+    title: 'Réunion d’équipe',
+    description: 'Retour sur la période, objectifs et organisation des roulements.',
+    recurrence: 'monthly',
+    dayOfMonth: 5,
+    powerUpsReward: 15,
+  },
+  {
+    id: 'tpl_maintenance',
+    title: 'Maintenance du matériel',
+    description: 'Contrôle des tondeuses, bacs de lavage et climatisation ; dépannage courant.',
+    recurrence: 'monthly',
+    dayOfMonth: 1,
+    powerUpsReward: 20,
+  },
+];
+
+const TASK_WEEKDAY_LABELS_FR = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+function parseTaskDate(isoDate: string): Date {
+  const [y, m, d] = isoDate.split('-').map((part) => Number.parseInt(part, 10));
+  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
+}
+
+function toTaskIsoDate(date: Date): string {
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function addDaysToTaskDate(isoDate: string, days: number): string {
+  const dt = parseTaskDate(isoDate);
+  dt.setDate(dt.getDate() + days);
+  return toTaskIsoDate(dt);
+}
+
+export function taskRecurrenceLabel(
+  task: Pick<RecurringTask, 'recurrence' | 'weekday' | 'dayOfMonth'>
+): string {
+  if (task.recurrence === 'daily') return 'Quotidienne';
+  if (task.recurrence === 'weekly') {
+    return `Chaque ${TASK_WEEKDAY_LABELS_FR[task.weekday ?? 1].toLowerCase()}`;
+  }
+  return `Le ${task.dayOfMonth ?? 1} du mois`;
+}
+
+export function isTaskDueOn(
+  task: Pick<RecurringTask, 'recurrence' | 'weekday' | 'dayOfMonth'>,
+  isoDate: string
+): boolean {
+  const dt = parseTaskDate(isoDate);
+  if (task.recurrence === 'daily') return true;
+  if (task.recurrence === 'weekly') return task.weekday !== undefined && dt.getDay() === task.weekday;
+  const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+  return dt.getDate() === Math.min(task.dayOfMonth ?? 1, lastDay);
+}
+
+/**
+ * Occurrences encore validables à la date donnée : aujourd'hui et hier pour
+ * une tâche quotidienne ; la plus récente échéance (en retard toléré jusqu'à
+ * la suivante) pour l'hebdomadaire et le mensuel.
+ */
+function completableOccurrenceDates(task: RecurringTask, todayIso: string): string[] {
+  if (task.recurrence === 'daily') return [addDaysToTaskDate(todayIso, -1), todayIso];
+  const lookbackDays = task.recurrence === 'weekly' ? 7 : 32;
+  const dueDates: string[] = [];
+  for (let back = lookbackDays; back >= 0; back -= 1) {
+    const candidate = addDaysToTaskDate(todayIso, -back);
+    if (isTaskDueOn(task, candidate)) dueDates.push(candidate);
+  }
+  return dueDates.slice(-1);
+}
+
+export interface TaskOccurrenceView {
+  task: RecurringTask;
+  occurrenceDate: string;
+  status: 'due' | 'overdue' | 'done';
+  completion?: TaskCompletion;
+}
+
+export function listTaskOccurrences(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  todayIso: string
+): TaskOccurrenceView[] {
+  const completions = db.taskCompletions ?? [];
+  const views: TaskOccurrenceView[] = [];
+  for (const task of (db.recurringTasks ?? []).filter(
+    (t) => t.establishmentId === establishmentId && t.active
+  )) {
+    for (const occurrenceDate of completableOccurrenceDates(task, todayIso)) {
+      const completion = completions.find(
+        (c) => c.taskId === task.id && c.occurrenceDate === occurrenceDate
+      );
+      views.push({
+        task,
+        occurrenceDate,
+        completion,
+        status: completion ? 'done' : occurrenceDate === todayIso ? 'due' : 'overdue',
+      });
+    }
+  }
+  const statusRank: Record<TaskOccurrenceView['status'], number> = { due: 0, overdue: 1, done: 2 };
+  return views.sort(
+    (a, b) =>
+      statusRank[a.status] - statusRank[b.status] ||
+      a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+      a.task.title.localeCompare(b.task.title)
+  );
+}
+
+export function countPendingTaskOccurrences(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  todayIso: string
+): number {
+  return listTaskOccurrences(db, establishmentId, todayIso).filter((v) => v.status !== 'done')
+    .length;
+}
+
+export function getPowerUpBalance(db: HairyCutDatabase, staffId: string): number {
+  return (db.powerUpLedger ?? [])
+    .filter((entry) => entry.staffId === staffId)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+}
+
+export function getOperatorPowerUpStats(
+  db: HairyCutDatabase,
+  staffId: string
+): { balance: number; totalEarned: number; level: number; levelLabel: string; nextLevelAt: number | null } {
+  const entries = (db.powerUpLedger ?? []).filter((entry) => entry.staffId === staffId);
+  const totalEarned = entries
+    .filter((entry) => entry.amount > 0)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  let levelIndex = 0;
+  POWERUP_LEVELS.forEach((lvl, idx) => {
+    if (totalEarned >= lvl.minEarned) levelIndex = idx;
+  });
+  return {
+    balance: entries.reduce((sum, entry) => sum + entry.amount, 0),
+    totalEarned,
+    level: levelIndex + 1,
+    levelLabel: POWERUP_LEVELS[levelIndex].label,
+    nextLevelAt: POWERUP_LEVELS[levelIndex + 1]?.minEarned ?? null,
+  };
+}
+
+/** Nombre de jours consécutifs (se terminant aujourd'hui ou hier) avec au moins une validation. */
+export function computeCompletionStreak(
+  db: HairyCutDatabase,
+  staffId: string,
+  todayIso: string
+): number {
+  const activityDates = new Set(
+    (db.taskCompletions ?? [])
+      .filter((c) => c.completedByStaffId === staffId)
+      .map((c) => c.completedAt.slice(0, 10))
+  );
+  let cursor = todayIso;
+  if (!activityDates.has(cursor)) cursor = addDaysToTaskDate(cursor, -1);
+  let streak = 0;
+  while (activityDates.has(cursor)) {
+    streak += 1;
+    cursor = addDaysToTaskDate(cursor, -1);
+  }
+  return streak;
+}
+
+export function activateTaskTemplate(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  templateId: string,
+  actorName: string,
+  actorRole: string
+): HairyCutDatabase {
+  const template = TASK_TEMPLATES.find((t) => t.id === templateId);
+  if (!template) throw new Error('Modèle de tâche introuvable.');
+  const tasks = db.recurringTasks ?? [];
+  if (tasks.some((t) => t.establishmentId === establishmentId && t.templateId === template.id && t.active)) {
+    return db;
+  }
+  const task: RecurringTask = {
+    id: generateId('rtk'),
+    establishmentId,
+    title: template.title,
+    description: template.description,
+    recurrence: template.recurrence,
+    weekday: template.weekday,
+    dayOfMonth: template.dayOfMonth,
+    powerUpsReward: template.powerUpsReward,
+    templateId: template.id,
+    active: true,
+    createdAt: new Date().toISOString(),
+  };
+  return appendAudit(
+    { ...db, recurringTasks: [task, ...tasks] },
+    {
+      actorName,
+      actorRole,
+      action: 'TASK_TEMPLATE_ACTIVATED',
+      entityType: 'recurring_task',
+      entityId: task.title,
+      details: `Routine prédéfinie activée : « ${task.title} » (${taskRecurrenceLabel(task).toLowerCase()}, +${task.powerUpsReward} ⚡).`,
+      establishmentId,
+    }
+  );
+}
+
+export interface CreateRecurringTaskInput {
+  establishmentId: string;
+  title: string;
+  description?: string;
+  recurrence: TaskRecurrence;
+  weekday?: number;
+  dayOfMonth?: number;
+  assigneeStaffId?: string;
+  powerUpsReward: number;
+  createdByStaffId?: string;
+  actorName: string;
+  actorRole: string;
+}
+
+export function createCustomRecurringTask(
+  db: HairyCutDatabase,
+  input: CreateRecurringTaskInput
+): HairyCutDatabase {
+  const title = input.title.trim();
+  if (title.length < 3) throw new Error('Le titre de la tâche doit contenir au moins 3 caractères.');
+  const recurrence = input.recurrence;
+  const weekday =
+    recurrence === 'weekly'
+      ? Math.min(6, Math.max(0, Math.round(input.weekday ?? 1)))
+      : undefined;
+  const dayOfMonth =
+    recurrence === 'monthly' ? Math.min(28, Math.max(1, Math.round(input.dayOfMonth ?? 1))) : undefined;
+  const powerUpsReward = Math.min(100, Math.max(1, Math.round(input.powerUpsReward || 1)));
+  const task: RecurringTask = {
+    id: generateId('rtk'),
+    establishmentId: input.establishmentId,
+    title,
+    description: (input.description ?? '').trim(),
+    recurrence,
+    weekday,
+    dayOfMonth,
+    assigneeStaffId: input.assigneeStaffId || undefined,
+    powerUpsReward,
+    active: true,
+    createdByStaffId: input.createdByStaffId,
+    createdAt: new Date().toISOString(),
+  };
+  return appendAudit(
+    { ...db, recurringTasks: [task, ...(db.recurringTasks ?? [])] },
+    {
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      action: 'TASK_CREATED',
+      entityType: 'recurring_task',
+      entityId: task.title,
+      details: `Tâche récurrente créée : « ${task.title} » (${taskRecurrenceLabel(task).toLowerCase()}, +${task.powerUpsReward} ⚡).`,
+      establishmentId: task.establishmentId,
+    }
+  );
+}
+
+export function setRecurringTaskActive(
+  db: HairyCutDatabase,
+  taskId: string,
+  active: boolean,
+  actorName: string,
+  actorRole: string
+): HairyCutDatabase {
+  const tasks = db.recurringTasks ?? [];
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error('Tâche introuvable.');
+  return appendAudit(
+    {
+      ...db,
+      recurringTasks: tasks.map((t) => (t.id === taskId ? { ...t, active } : t)),
+    },
+    {
+      actorName,
+      actorRole,
+      action: active ? 'TASK_ACTIVATED' : 'TASK_DEACTIVATED',
+      entityType: 'recurring_task',
+      entityId: task.title,
+      details: `Tâche « ${task.title} » ${active ? 'réactivée' : 'mise en pause'}.`,
+      establishmentId: task.establishmentId,
+    }
+  );
+}
+
+export function deleteRecurringTask(
+  db: HairyCutDatabase,
+  taskId: string,
+  actorName: string,
+  actorRole: string
+): HairyCutDatabase {
+  const tasks = db.recurringTasks ?? [];
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error('Tâche introuvable.');
+  return appendAudit(
+    { ...db, recurringTasks: tasks.filter((t) => t.id !== taskId) },
+    {
+      actorName,
+      actorRole,
+      action: 'TASK_DELETED',
+      entityType: 'recurring_task',
+      entityId: task.title,
+      details: `Tâche récurrente supprimée : « ${task.title} » (l’historique des validations est conservé).`,
+      establishmentId: task.establishmentId,
+    }
+  );
+}
+
+export function completeRecurringTask(
+  db: HairyCutDatabase,
+  input: {
+    taskId: string;
+    occurrenceDate: string;
+    staffId: string;
+    staffName: string;
+    staffRole: string;
+    todayIso: string;
+    nowIso?: string;
+  }
+): HairyCutDatabase {
+  const tasks = db.recurringTasks ?? [];
+  const task = tasks.find((t) => t.id === input.taskId);
+  if (!task || !task.active) throw new Error('Tâche introuvable ou mise en pause.');
+  if (!completableOccurrenceDates(task, input.todayIso).includes(input.occurrenceDate)) {
+    throw new Error('Cette occurrence ne peut plus être validée (échéance dépassée).');
+  }
+  const completions = db.taskCompletions ?? [];
+  if (completions.some((c) => c.taskId === task.id && c.occurrenceDate === input.occurrenceDate)) {
+    throw new Error('Cette tâche a déjà été validée pour cette date.');
+  }
+  const onTime = input.occurrenceDate === input.todayIso;
+  const earned = onTime ? task.powerUpsReward : Math.max(1, Math.ceil(task.powerUpsReward / 2));
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const completion: TaskCompletion = {
+    id: generateId('tsk'),
+    taskId: task.id,
+    establishmentId: task.establishmentId,
+    occurrenceDate: input.occurrenceDate,
+    completedByStaffId: input.staffId,
+    completedAt: nowIso,
+    onTime,
+    powerUpsEarned: earned,
+  };
+  const ledger = db.powerUpLedger ?? [];
+  const balanceAfter = getPowerUpBalance(db, input.staffId) + earned;
+  const entry: PowerUpLedgerEntry = {
+    id: generateId('pup'),
+    staffId: input.staffId,
+    establishmentId: task.establishmentId,
+    kind: 'task_reward',
+    amount: earned,
+    balanceAfter,
+    label: `« ${task.title} » validée`,
+    taskCompletionId: completion.id,
+    createdAt: nowIso,
+  };
+  return appendAudit(
+    {
+      ...db,
+      taskCompletions: [completion, ...completions],
+      powerUpLedger: [entry, ...ledger],
+    },
+    {
+      actorName: input.staffName,
+      actorRole: input.staffRole,
+      action: 'TASK_COMPLETED',
+      entityType: 'recurring_task',
+      entityId: task.title,
+      details: `« ${task.title} » validée pour le ${input.occurrenceDate} : +${earned} ⚡ pour ${input.staffName}${onTime ? '' : ' (en retard, récompense réduite)'}.`,
+      establishmentId: task.establishmentId,
+    }
+  );
+}
+
+export function getActiveBoost(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  now: Date = new Date()
+): EstablishmentBoost | undefined {
+  const nowMs = now.getTime();
+  return (db.establishmentBoosts ?? [])
+    .filter((b) => b.establishmentId === establishmentId && new Date(b.expiresAt).getTime() > nowMs)
+    .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))[0];
+}
+
+export function isSalonBoosted(
+  db: HairyCutDatabase,
+  establishmentId: string,
+  now: Date = new Date()
+): boolean {
+  return Boolean(getActiveBoost(db, establishmentId, now));
+}
+
+export function purchaseVisibilityBoost(
+  db: HairyCutDatabase,
+  input: {
+    establishmentId: string;
+    staffId: string;
+    staffName: string;
+    staffRole: string;
+    nowIso?: string;
+  }
+): HairyCutDatabase {
+  const now = input.nowIso ? new Date(input.nowIso) : new Date();
+  const balance = getPowerUpBalance(db, input.staffId);
+  if (balance < VISIBILITY_BOOST_COST_POWERUPS) {
+    throw new Error(
+      `Solde insuffisant : il manque ${VISIBILITY_BOOST_COST_POWERUPS - balance} ⚡ pour booster le salon.`
+    );
+  }
+  const activeBoost = getActiveBoost(db, input.establishmentId, now);
+  const startsAt =
+    activeBoost && new Date(activeBoost.expiresAt).getTime() > now.getTime()
+      ? new Date(activeBoost.expiresAt)
+      : now;
+  const boost: EstablishmentBoost = {
+    id: generateId('bst'),
+    establishmentId: input.establishmentId,
+    activatedByStaffId: input.staffId,
+    activatedAt: now.toISOString(),
+    expiresAt: new Date(startsAt.getTime() + VISIBILITY_BOOST_DURATION_HOURS * 3600 * 1000).toISOString(),
+    costPowerUps: VISIBILITY_BOOST_COST_POWERUPS,
+    durationHours: VISIBILITY_BOOST_DURATION_HOURS,
+  };
+  const ledger = db.powerUpLedger ?? [];
+  const entry: PowerUpLedgerEntry = {
+    id: generateId('pup'),
+    staffId: input.staffId,
+    establishmentId: input.establishmentId,
+    kind: 'boost_purchase',
+    amount: -VISIBILITY_BOOST_COST_POWERUPS,
+    balanceAfter: balance - VISIBILITY_BOOST_COST_POWERUPS,
+    label: `Boost de visibilité du salon (${VISIBILITY_BOOST_DURATION_HOURS} h)`,
+    boostId: boost.id,
+    createdAt: now.toISOString(),
+  };
+  return appendAudit(
+    {
+      ...db,
+      establishmentBoosts: [boost, ...(db.establishmentBoosts ?? [])],
+      powerUpLedger: [entry, ...ledger],
+    },
+    {
+      actorName: input.staffName,
+      actorRole: input.staffRole,
+      action: 'VISIBILITY_BOOST_PURCHASED',
+      entityType: 'establishment_boost',
+      entityId: input.establishmentId,
+      details: `Boost de visibilité activé pour 24 h (−${VISIBILITY_BOOST_COST_POWERUPS} ⚡, solde de ${input.staffName} : ${balance - VISIBILITY_BOOST_COST_POWERUPS} ⚡).`,
+      establishmentId: input.establishmentId,
+    }
+  );
+}

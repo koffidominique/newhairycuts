@@ -643,3 +643,22 @@ aucun secret ne transite par le dépôt ni par le chat.
   défini). Reste côté utilisateur : première connexion au chemin généré
   (logs de la fonction), changement du mot de passe, retrait de
   `SUPER_ADMIN_INITIAL_PASSWORD`, et retrait optionnel de `NODE_ENV`.
+
+## Tâches récurrentes & PowerUps (2026-12-30)
+
+- Nouvelle section salon « Tâches & PowerUps » : routines prédéfinies activables
+  (ouverture, nettoyage, inventaire, point caisse…) + tâches personnalisées
+  (fréquence quotidienne/hebdomadaire/mensuelle, assignation, récompense ⚡).
+- Validation d'occurrence par l'opérateur actif : récompense pleine à temps,
+  moitié (arrondi supérieur) en retard ; fenêtre quotidienne = hier +
+  aujourd'hui, hebdo/mensuel = dernière échéance. Solde individuel journalisé
+  (`powerUpLedger`), niveaux (Apprenti → Légende HairyCut), séries de jours,
+  classement d'équipe.
+- Dépense : boost de visibilité 30 ⚡ / 24 h (empilable) — le salon passe en tête
+  de la recherche publique avec le badge « Salon boosté » (portail public).
+- Persistance : collections optionnelles de l'état (`recurringTasks`,
+  `taskCompletions`, `powerUpLedger`, `establishmentBoosts`), backfill à la
+  lecture, schéma d'état serveur étendu, fusion scopée multi-tenant gardée
+  (un ancien client sans ces collections ne les efface pas).
+- Vérifié : typecheck, 121/121 tests (dont `recurringTasks` 14), build, smoke
+  du bundle production (health, statique, 404 JSON).

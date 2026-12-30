@@ -651,6 +651,11 @@ const statePayloadSchema = z.object({
   cashSessionOpenByEst: z.record(z.string(), z.unknown()),
   cms: z.record(z.string(), z.unknown()).optional(),
   customerPreferences: z.record(z.string(), z.unknown()).optional(),
+  // Tâches récurrentes & power-ups (optionnels : anciens clients sans ces collections).
+  recurringTasks: z.array(z.record(z.string(), z.unknown())).optional(),
+  taskCompletions: z.array(z.record(z.string(), z.unknown())).optional(),
+  powerUpLedger: z.array(z.record(z.string(), z.unknown())).optional(),
+  establishmentBoosts: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 function isSameOriginOrCustomHeader(req: express.Request): boolean {
