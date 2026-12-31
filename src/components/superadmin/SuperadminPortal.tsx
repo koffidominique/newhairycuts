@@ -1534,12 +1534,44 @@ export function SuperadminPortal({
                             </div>
 
                             <div className="text-xs text-ink space-y-1">
-                              {order.subOrders.map((so) => (
-                                <p key={so.id}>
-                                  <strong>{so.establishmentName}</strong> :{' '}
-                                  {so.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
-                                </p>
-                              ))}
+                              {order.subOrders.map((so) => {
+                                const vendorEst = db.establishments.find((e) => e.id === so.establishmentId);
+                                return (
+                                  <div key={so.id}>
+                                    <p>
+                                      <strong>{so.establishmentName}</strong> :{' '}
+                                      {so.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
+                                    </p>
+                                    <p className="text-muted">
+                                      À contacter pour vérification de disponibilité :{' '}
+                                      {vendorEst?.phone ? (
+                                        <a
+                                          className="underline underline-offset-2 hover:opacity-80"
+                                          href={`tel:${vendorEst.phone.replace(/\s/g, '')}`}
+                                        >
+                                          {vendorEst.phone}
+                                        </a>
+                                      ) : (
+                                        'téléphone non renseigné'
+                                      )}
+                                      {vendorEst?.email ? (
+                                        <>
+                                          {' · '}
+                                          <a
+                                            className="underline underline-offset-2 hover:opacity-80"
+                                            href={`mailto:${vendorEst.email}`}
+                                          >
+                                            {vendorEst.email}
+                                          </a>
+                                        </>
+                                      ) : null}
+                                      {vendorEst
+                                        ? ` · ${vendorEst.commune}${vendorEst.city && vendorEst.city !== vendorEst.commune ? `, ${vendorEst.city}` : ''}`
+                                        : ''}
+                                    </p>
+                                  </div>
+                                );
+                              })}
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono tabular-nums">

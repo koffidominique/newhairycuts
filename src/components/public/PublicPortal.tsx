@@ -304,13 +304,11 @@ export function PublicPortal({
       .map((entry) => {
         const product = db.products.find((p) => p.id === entry.productId);
         if (!product) return null;
-        const est = db.establishments.find((e) => e.id === product.establishmentId);
         const unit = computeMarketplacePrice(product.promoPriceXof ?? product.priceXof, markupPercent).publicPriceXof;
         return {
           ...entry,
           product,
           establishmentId: product.establishmentId,
-          establishmentName: est?.name ?? 'Salon partenaire',
           unitPriceXof: unit,
           lineTotalXof: unit * entry.qty,
         };
@@ -365,9 +363,6 @@ export function PublicPortal({
 
   const selectedProduct = selectedProductId
     ? db.products.find((prod) => prod.id === selectedProductId) ?? null
-    : null;
-  const selectedProductVendor = selectedProduct
-    ? db.establishments.find((e) => e.id === selectedProduct.establishmentId) ?? null
     : null;
   const selectedProductCartQty = selectedProduct
     ? cart.find((c) => c.productId === selectedProduct.id)?.qty ?? 0
@@ -541,7 +536,7 @@ export function PublicPortal({
         setCouponInput('');
         setCartOpen(false);
         onNotify(
-          `Commande ${order.reference} enregistrée (${order.subOrders.length} sous-commande(s) vendeur, total ${formatXof(order.totalXof)})`,
+          `Commande ${order.reference} enregistrée (total ${formatXof(order.totalXof)})`,
           'success'
         );
         await onServerSynced?.();
@@ -565,7 +560,7 @@ export function PublicPortal({
       setCouponInput('');
       setCartOpen(false);
       onNotify(
-        `Commande ${order.reference} enregistrée (${order.subOrders.length} sous-commande(s) vendeur)`,
+        `Commande ${order.reference} enregistrée (total ${formatXof(order.totalXof)})`,
         'success'
       );
       onNavigateUniverse('customer');
@@ -771,7 +766,7 @@ export function PublicPortal({
                     {[
                       { label: 'Salons partenaires', value: String(publishedSalons.length), hint: 'Abidjan & périphérie' },
                       { label: 'Prestations actives', value: String(totalServicesCount), hint: 'Réservation anti-conflit' },
-                      { label: 'Produits marketplace', value: String(marketplaceProducts.length), hint: 'Multi-vendeurs vérifiés' },
+                      { label: 'Produits marketplace', value: String(marketplaceProducts.length), hint: 'Sélection vérifiée par notre équipe' },
                       { label: 'Paiement boutique', value: 'Espèces', hint: 'À la livraison coordonnée' },
                     ].map((kpi) => (
                       <ElevatedCard key={kpi.label} className="p-5">
@@ -873,10 +868,10 @@ export function PublicPortal({
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
                   <div>
                     <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-                      Boutique multi-vendeurs
+                      La boutique HairyCuts 225
                     </h2>
                     <p className="mt-1.5 text-sm text-ink">
-                      Soins capillaires, élixirs barbe et matériel professionnel vendus directement par les salons.
+                      Soins capillaires, élixirs barbe et matériel professionnel, sélectionnés par nos équipes et expédiés en toute simplicité.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -892,7 +887,6 @@ export function PublicPortal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {marketplaceProducts.slice(0, 3).map((prod) => {
-                    const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
                     const publicPrice = computeMarketplacePrice(
                       prod.promoPriceXof ?? prod.priceXof,
                       markupPercent
@@ -913,7 +907,7 @@ export function PublicPortal({
                         </button>
                         <div className="p-5 flex-1 flex flex-col">
                           <div className="text-xs text-ink">
-                            {prod.category} · {vendor?.commune ?? 'Abidjan'} · {prod.stockQty} en stock
+                            {prod.category} · {prod.stockQty} en stock
                           </div>
                           <h3 className="mt-2 text-base font-bold text-ink">
                             <button
@@ -1615,7 +1609,6 @@ export function PublicPortal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredProducts.map((prod) => {
-                  const vendor = db.establishments.find((e) => e.id === prod.establishmentId);
                   const publicPrice = computeMarketplacePrice(
                     prod.promoPriceXof ?? prod.priceXof,
                     markupPercent
@@ -1636,10 +1629,7 @@ export function PublicPortal({
                       </button>
                       <div className="p-5 flex-1 flex flex-col">
                         <div className="flex items-center justify-between gap-2 text-xs text-ink">
-                          <span className="truncate flex items-center gap-1">
-                            <Store className="w-3.5 h-3.5 shrink-0" />
-                            {vendor?.name ?? 'Salon'}
-                          </span>
+                          <span className="truncate">{prod.category}</span>
                           <span className="shrink-0">{prod.stockQty} disp.</span>
                         </div>
                         <h3 className="mt-2 text-base font-bold text-ink">
@@ -2109,11 +2099,7 @@ export function PublicPortal({
         open={Boolean(selectedProduct)}
         onClose={() => setSelectedProductId(null)}
         title={selectedProduct?.name ?? 'Produit'}
-        subtitle={
-          selectedProductVendor
-            ? `${selectedProductVendor.name} · ${selectedProductVendor.commune}${selectedProductVendor.city && selectedProductVendor.city !== selectedProductVendor.commune ? ` · ${selectedProductVendor.city}` : ''}`
-            : undefined
-        }
+        subtitle={selectedProduct ? selectedProduct.category : undefined}
         maxWidth="max-w-3xl"
       >
         {selectedProduct && (
@@ -2165,25 +2151,6 @@ export function PublicPortal({
               <p className="text-sm text-ink whitespace-pre-line leading-relaxed">{selectedProduct.description}</p>
 
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm rounded-xl bg-surface border border-line p-4">
-                <div>
-                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Vendeur</dt>
-                  <dd className="mt-0.5 font-medium flex items-center gap-1 min-w-0">
-                    <Store className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{selectedProductVendor?.name ?? 'Salon partenaire'}</span>
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Localisation</dt>
-                  <dd className="mt-0.5 font-medium flex items-center gap-1 min-w-0">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {selectedProductVendor?.commune ?? 'Abidjan'}
-                      {selectedProductVendor?.city && selectedProductVendor.city !== selectedProductVendor.commune
-                        ? ` · ${selectedProductVendor.city}`
-                        : ''}
-                    </span>
-                  </dd>
-                </div>
                 <div>
                   <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Disponibilité</dt>
                   <dd className="mt-0.5 font-medium">
@@ -2404,7 +2371,7 @@ export function PublicPortal({
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         title="Panier marketplace"
-        subtitle={`${cartCount} article(s) · Fractionnement automatique par salon vendeur`}
+        subtitle={`${cartCount} article(s) · Expédition coordonnée par HairyCuts 225`}
       >
         {cartDetails.length === 0 ? (
           <div className="text-center py-12">
@@ -2438,9 +2405,6 @@ export function PublicPortal({
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-ink truncate">
                       {item.product.name}
-                    </p>
-                    <p className="text-xs text-ink truncate">
-                      {item.establishmentName}
                     </p>
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
