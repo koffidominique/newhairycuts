@@ -49,6 +49,7 @@ import {
   resolveLoyaltySettings,
   type LoyaltyQuote,
 } from '../src/domain/marketplaceLoyalty.ts';
+import { buildStockAlertNotification } from '../src/domain/inventoryAlerts.ts';
 import {
   hasEstablishmentPermission,
   normalizeEstablishmentRole,
@@ -1671,10 +1672,19 @@ export async function createMarketplaceOrderOnServer(
     const products = legacyArray<ProductItem>(payload, 'products');
     const movements = legacyArray<HairyCutDatabase['inventoryMovements'][number]>(payload, 'inventoryMovements');
 
+    const stockAlerts: Array<NonNullable<ReturnType<typeof buildStockAlertNotification>>> = [];
     const byVendor = new Map<string, MarketplaceOrder['subOrders'][number]['items']>();
     for (const [lineIndex, line] of lines.entries()) {
       const idx = products.findIndex((p) => p.id === line.product.id);
       products[idx] = { ...line.product, stockQty: line.product.stockQty - line.qty, updatedAt: nowIso };
+      const stockAlert = buildStockAlertNotification({
+        product: line.product,
+        prevQty: line.product.stockQty,
+        newQty: line.product.stockQty - line.qty,
+        id: newId('ntf'),
+        nowIso,
+      });
+      if (stockAlert) stockAlerts.push(stockAlert);
       movements.unshift({
         id: newId('mov'),
         establishmentId: line.establishment.id,
@@ -1792,6 +1802,7 @@ export async function createMarketplaceOrderOnServer(
     payload.orders = [order, ...legacyArray<MarketplaceOrder>(payload, 'orders')];
     const notifications = legacyArray<HairyCutDatabase['notifications'][number]>(payload, 'notifications');
     payload.notifications = [
+      ...stockAlerts,
       ...subOrders.map((so) => ({
         id: newId('ntf'),
         title: 'Nouvelle commande vendeur',
@@ -3113,18 +3124,14 @@ export async function createSaleTicketOnServer(
         operatorName: actor.fullName,
         createdAt: nowIso,
       });
-      if (resultingQty <= upd.product.lowStockThreshold) {
-        nextNotifications.unshift({
-          id: newId('ntf'),
-          title: 'Alerte stock faible',
-          message: `${upd.product.name} : ${resultingQty} restant(s) (seuil : ${upd.product.lowStockThreshold}).`,
-          channel: 'in_app',
-          status: 'unread',
-          target: 'salon',
-          establishmentId,
-          createdAt: nowIso,
-        });
-      }
+      const stockAlert = buildStockAlertNotification({
+        product: upd.product,
+        prevQty: upd.product.stockQty,
+        newQty: resultingQty,
+        id: newId('ntf'),
+        nowIso,
+      });
+      if (stockAlert) nextNotifications.unshift(stockAlert);
     }
 
     payload.products = products;

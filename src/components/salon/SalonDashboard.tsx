@@ -31,6 +31,7 @@ import {
   CheckCircle2,
   Pencil,
   Images,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -144,6 +145,7 @@ import {
   type MarketplaceStatsPeriod,
 } from '../../domain/marketplaceStats';
 import { describeCoupon, listEstablishmentCoupons } from '../../domain/marketplacePromotions';
+import { listLowStockProducts, stockAlertLevel } from '../../domain/inventoryAlerts';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -636,6 +638,7 @@ export function SalonDashboard({
   const estServices = db.services.filter((s) => s.establishmentId === establishment.id);
   const estCustomers = db.customers.filter((c) => c.establishmentId === establishment.id);
   const estProducts = db.products.filter((p) => p.establishmentId === establishment.id);
+  const lowStockProducts = listLowStockProducts(db.products, establishment.id);
   const estMovements = db.inventoryMovements.filter((m) => m.establishmentId === establishment.id);
   const estExpenses = db.expenses.filter((e) => e.establishmentId === establishment.id);
   const localNotifs = db.notifications.filter(
@@ -1861,6 +1864,47 @@ export function SalonDashboard({
 
             {section === 'inventory' && (
               <div className="space-y-6">
+                {lowStockProducts.length > 0 && (
+                  <ElevatedCard interactive={false} className="p-5 border-[1.5px] border-danger">
+                    <h3 className="font-bold flex items-center gap-2">
+                      <AlertTriangle className="w-5 h-5 text-danger shrink-0" />
+                      Alertes stock ({lowStockProducts.length})
+                    </h3>
+                    <p className="text-xs text-muted mt-1">
+                      Produits en rupture ou sous leur seuil : réapprovisionnez avant de perdre des ventes.
+                    </p>
+                    <ul className="divide-y divide-line mt-3">
+                      {lowStockProducts.map(({ product, level }) => (
+                        <li key={product.id} className="py-2.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-sm truncate flex items-center gap-2">
+                              {product.name}
+                              {level === 'out' ? (
+                                <span className="shrink-0 rounded-full border border-danger px-2 py-0.5 text-[10px] font-bold text-danger">
+                                  Rupture
+                                </span>
+                              ) : (
+                                <span className="shrink-0 rounded-full border border-warning px-2 py-0.5 text-[10px] font-bold text-warning">
+                                  Stock bas
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-xs text-muted font-mono tabular-nums">
+                              {product.stockQty} restant(s) · seuil {product.lowStockThreshold}
+                            </p>
+                          </div>
+                          <MotionButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setStockModalProductId(product.id)}
+                          >
+                            Réapprovisionner
+                          </MotionButton>
+                        </li>
+                      ))}
+                    </ul>
+                  </ElevatedCard>
+                )}
                 <ElevatedCard interactive={false} className="overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[640px] text-sm">
@@ -1875,12 +1919,34 @@ export function SalonDashboard({
                       </thead>
                       <tbody className="divide-y divide-line">
                         {estProducts.map((p) => {
-                          const low = p.stockQty <= p.lowStockThreshold;
+                          const level = stockAlertLevel(p.stockQty, p.lowStockThreshold);
                           return (
                             <tr key={p.id}>
-                              <td className="px-5 py-3 font-semibold">{p.name}</td>
+                              <td className="px-5 py-3 font-semibold">
+                                <span className="flex items-center gap-2">
+                                  {p.name}
+                                  {level === 'out' && (
+                                    <span className="shrink-0 rounded-full border border-danger px-2 py-0.5 text-[10px] font-bold text-danger">
+                                      Rupture
+                                    </span>
+                                  )}
+                                  {level === 'low' && (
+                                    <span className="shrink-0 rounded-full border border-warning px-2 py-0.5 text-[10px] font-bold text-warning">
+                                      Stock bas
+                                    </span>
+                                  )}
+                                </span>
+                              </td>
                               <td className="px-5 py-3 text-xs text-ink">{p.category}</td>
-                              <td className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${low ? 'text-ink' : ''}`}>
+                              <td
+                                className={`px-5 py-3 font-mono font-bold tabular-nums text-right ${
+                                  level === 'out'
+                                    ? 'text-danger'
+                                    : level === 'low'
+                                      ? 'text-warning'
+                                      : 'text-ink'
+                                }`}
+                              >
                                 {p.stockQty}
                               </td>
                               <td className="px-5 py-3 font-mono tabular-nums text-right text-ink">
