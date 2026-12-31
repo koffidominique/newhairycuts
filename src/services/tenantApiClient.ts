@@ -379,6 +379,7 @@ export interface CreateMarketplaceOrderViaApiInput {
   customerName?: string;
   customerPhone?: string;
   idempotencyKey?: string;
+  couponCode?: string;
 }
 
 export async function createMarketplaceOrderViaApi(

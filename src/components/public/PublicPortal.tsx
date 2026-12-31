@@ -23,6 +23,7 @@ import {
   Globe,
   TrendingUp,
   Zap,
+  Tag,
 } from 'lucide-react';
 import type {
   AppUniverse,
@@ -36,6 +37,7 @@ import type {
 import { formatDateTimeFr, formatXof, generateId, todayIsoDate } from '../../utils/format';
 import { FEATURE_LABELS, resolvePlanFeatures } from '../../domain/featureCatalog';
 import { resolveCartAddition } from '../../domain/marketplaceCart';
+import { quoteCoupon, type CouponQuoteResult } from '../../domain/marketplacePromotions';
 import {
   findReviewablePurchase,
   getProductReviews,
@@ -218,6 +220,8 @@ export function PublicPortal({
   const [checkoutName, setCheckoutName] = useState(clientPrefs.fullName);
   const [checkoutPhone, setCheckoutPhone] = useState(clientPrefs.phone);
   const [checkoutAddress, setCheckoutAddress] = useState(clientPrefs.address);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null);
 
   const publishedSalons = useMemo(() => {
     const published = db.establishments.filter((e) => e.isPublished && e.status === 'active');
@@ -305,6 +309,7 @@ export function PublicPortal({
         return {
           ...entry,
           product,
+          establishmentId: product.establishmentId,
           establishmentName: est?.name ?? 'Salon partenaire',
           unitPriceXof: unit,
           lineTotalXof: unit * entry.qty,
@@ -316,6 +321,47 @@ export function PublicPortal({
   const cartCount = cartDetails.reduce((s, i) => s + i.qty, 0);
   const cartSubtotal = cartDetails.reduce((s, i) => s + i.lineTotalXof, 0);
   const deliveryFee = checkoutMode === 'seller_delivery' && cartCount > 0 ? db.platformSettings.deliveryFeeXof : 0;
+
+  // Devis code promo en direct : recalculé à chaque changement du panier,
+  // revalidé par le store/serveur au moment de la commande.
+  const couponQuoteResult: CouponQuoteResult | null = useMemo(() => {
+    if (!appliedCouponCode) return null;
+    return quoteCoupon(
+      db,
+      cartDetails.map((item) => ({
+        productId: item.productId,
+        establishmentId: item.establishmentId,
+        qty: item.qty,
+        lineTotalXof: item.lineTotalXof,
+      })),
+      appliedCouponCode
+    );
+  }, [appliedCouponCode, cartDetails, db]);
+  const couponDiscountXof = couponQuoteResult?.ok ? couponQuoteResult.quote.discountXof : 0;
+
+  function handleApplyCoupon() {
+    const code = couponInput.trim();
+    if (!code) return;
+    const result = quoteCoupon(
+      db,
+      cartDetails.map((item) => ({
+        productId: item.productId,
+        establishmentId: item.establishmentId,
+        qty: item.qty,
+        lineTotalXof: item.lineTotalXof,
+      })),
+      code
+    );
+    if (!result.ok) {
+      onNotify(result.reason, 'error');
+      return;
+    }
+    setAppliedCouponCode(result.quote.coupon.code);
+    onNotify(
+      `Code ${result.quote.coupon.code} appliqué : −${formatXof(result.quote.discountXof)}.`,
+      'success'
+    );
+  }
 
   const selectedProduct = selectedProductId
     ? db.products.find((prod) => prod.id === selectedProductId) ?? null
@@ -486,10 +532,13 @@ export function PublicPortal({
             customerName: checkoutName,
             customerPhone: checkoutPhone,
             idempotencyKey: generateId('idem_ord'),
+            couponCode: couponQuoteResult?.ok ? appliedCouponCode ?? undefined : undefined,
           },
           userToken
         );
         onChangeCart([]);
+        setAppliedCouponCode(null);
+        setCouponInput('');
         setCartOpen(false);
         onNotify(
           `Commande ${order.reference} enregistrée (${order.subOrders.length} sous-commande(s) vendeur, total ${formatXof(order.totalXof)})`,
@@ -508,9 +557,12 @@ export function PublicPortal({
         paymentMethod: checkoutPayment,
         cartItems: cart,
         idempotencyKey: generateId('idem_ord'),
+        couponCode: couponQuoteResult?.ok ? appliedCouponCode ?? undefined : undefined,
       });
       onUpdateDb(nextDb);
       onChangeCart([]);
+      setAppliedCouponCode(null);
+      setCouponInput('');
       setCartOpen(false);
       onNotify(
         `Commande ${order.reference} enregistrée (${order.subOrders.length} sous-commande(s) vendeur)`,
@@ -2470,18 +2522,70 @@ export function PublicPortal({
               </div>
             </div>
 
+            <div className="space-y-2">
+              <label className={LABEL_CLASS} htmlFor="cart-coupon-code">
+                Code promo
+              </label>
+              {appliedCouponCode && couponQuoteResult?.ok ? (
+                <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-surface border border-line text-sm">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <Tag className="w-4 h-4 shrink-0" />
+                    {appliedCouponCode} : −{formatXof(couponDiscountXof)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedCouponCode(null);
+                      setCouponInput('');
+                    }}
+                    className="text-xs font-medium text-danger hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    Retirer
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    id="cart-coupon-code"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="Ex. BIENVENUE10"
+                    className={INPUT_CLASS}
+                  />
+                  <MotionButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!couponInput.trim()}
+                    onClick={handleApplyCoupon}
+                  >
+                    Appliquer
+                  </MotionButton>
+                </div>
+              )}
+              {appliedCouponCode && couponQuoteResult && !couponQuoteResult.ok && (
+                <p className="text-xs text-danger">{couponQuoteResult.reason}</p>
+              )}
+            </div>
+
             <div className="p-4 rounded-xl bg-surface border border-line space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-ink">Sous-total</span>
                 <span className="font-mono tabular-nums">{formatXof(cartSubtotal)}</span>
               </div>
+              {couponDiscountXof > 0 && (
+                <div className="flex justify-between text-success font-medium">
+                  <span>Remise code promo ({appliedCouponCode})</span>
+                  <span className="font-mono tabular-nums">−{formatXof(couponDiscountXof)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-ink">Frais de livraison</span>
                 <span className="font-mono tabular-nums">{formatXof(deliveryFee)}</span>
               </div>
               <div className="pt-2 border-t border-line flex justify-between font-bold text-ink">
                 <span>Total à régler</span>
-                <span className="font-mono tabular-nums">{formatXof(cartSubtotal + deliveryFee)}</span>
+                <span className="font-mono tabular-nums">{formatXof(cartSubtotal - couponDiscountXof + deliveryFee)}</span>
               </div>
               <p className="text-[11px] text-ink flex items-center gap-1.5 pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />

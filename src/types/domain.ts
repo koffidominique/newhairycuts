@@ -374,6 +374,8 @@ export interface MarketplaceOrderItem {
   lineTotalXof: number;
   commissionRatePercent: number;
   platformCommissionXof: number;
+  /** Part de la remise code promo affectée à cette ligne (0/absent = aucune). */
+  discountXof?: number;
 }
 
 export interface VendorSubOrder {
@@ -386,6 +388,8 @@ export interface VendorSubOrder {
   subtotalXof: number;
   platformCommissionXof: number;
   vendorNetXof: number;
+  /** Remise code promo de cette sous-commande (déjà déduite du sous-total). */
+  discountXof?: number;
   status: OrderStatus;
   fulfillmentMode: 'pickup' | 'seller_delivery';
   updatedAt: string;
@@ -424,6 +428,30 @@ export interface MarketplaceReturnRequest {
   decidedAt?: string;
 }
 
+/** Code promo marketplace : plateforme (establishmentId null) ou d'un salon vendeur. */
+export interface MarketplaceCoupon {
+  id: string;
+  code: string;
+  description: string;
+  /** Null = code plateforme (webmaster), applicable à tout le panier. */
+  establishmentId: string | null;
+  kind: 'percent' | 'fixed';
+  /** Pourcentage entier (1-90) si kind=percent, montant XOF si kind=fixed. */
+  value: number;
+  /** Sous-total éligible minimum requis (0 = aucun seuil). */
+  minSubtotalXof: number;
+  /** Plafond de remise (optionnel, surtout pour les pourcentages). */
+  maxDiscountXof?: number;
+  startsAt?: string;
+  expiresAt?: string;
+  /** Limite totale d'utilisations (optionnel). */
+  usageLimit?: number;
+  usedCount: number;
+  active: boolean;
+  createdByName: string;
+  createdAt: string;
+}
+
 export interface MarketplaceOrder {
   id: string;
   reference: string;
@@ -438,6 +466,10 @@ export interface MarketplaceOrder {
   deliveryFeeXof: number;
   totalXof: number;
   platformCommissionXof: number;
+  /** Code promo appliqué (normalisé majuscules), le cas échéant. */
+  couponCode?: string;
+  /** Remise totale du code promo (déjà déduite du sous-total). */
+  discountXof?: number;
   subOrders: VendorSubOrder[];
   idempotencyKey?: string;
   createdAt: string;
@@ -771,6 +803,7 @@ export interface HairyCutDatabase {
   productReviews?: ProductReview[];
   /** Demandes de retour marketplace (optionnel : états persistés antérieurs). */
   marketplaceReturns?: MarketplaceReturnRequest[];
+  marketplaceCoupons?: MarketplaceCoupon[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
   cms?: SiteCmsContent;
   customerPreferences?: CustomerPreferences;

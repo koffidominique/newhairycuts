@@ -19,6 +19,7 @@ import type {
   RecurringTaskTemplate,
   TaskCompletion,
   TaskRecurrence,
+  MarketplaceCoupon,
   MarketplaceOrder,
   MarketplaceReturnRequest,
   OrderStatus,
@@ -55,6 +56,15 @@ import {
   type ReviewCustomerIdentity,
 } from '../domain/productReviews';
 import { canRequestSubOrderReturn, hasPendingReturn } from '../domain/marketplaceReturns';
+import {
+  describeCoupon,
+  discountLineAmounts,
+  findCoupon,
+  generateCouponCode,
+  normalizeCouponCode,
+  quoteCoupon,
+  type CouponQuote,
+} from '../domain/marketplacePromotions';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -631,6 +641,7 @@ export function createMarketplaceOrder(
     paymentMethod: Exclude<PaymentMethod, 'combined'>;
     cartItems: { productId: string; qty: number }[];
     idempotencyKey: string;
+    couponCode?: string;
   }
 ): { db: HairyCutDatabase; order: MarketplaceOrder } {
   if (db.idempotencyKeys.includes(input.idempotencyKey)) {
@@ -647,6 +658,7 @@ export function createMarketplaceOrder(
   const nowIso = new Date().toISOString();
 
   const byVendor = new Map<string, MarketplaceOrder['subOrders'][number]['items']>();
+  const createdItems: MarketplaceOrder['subOrders'][number]['items'][number][] = [];
 
   for (const raw of input.cartItems) {
     const idx = nextProducts.findIndex((p) => p.id === raw.productId);
@@ -680,7 +692,7 @@ export function createMarketplaceOrder(
     });
 
     const list = byVendor.get(est.id) ?? [];
-    list.push({
+    const createdItem = {
       productId: prod.id,
       productName: prod.name,
       establishmentId: est.id,
@@ -691,8 +703,43 @@ export function createMarketplaceOrder(
       lineTotalXof,
       commissionRatePercent: commRate,
       platformCommissionXof,
-    });
+    };
+    list.push(createdItem);
+    createdItems.push(createdItem);
     byVendor.set(est.id, list);
+  }
+
+  // Code promo : validation et allocation AVANT les totaux. La commission
+  // de chaque ligne remisée est réduite proportionnellement (même calcul
+  // que le serveur) ; le compteur d'usage n'est incrémenté qu'à la création.
+  let couponQuote: CouponQuote | null = null;
+  const requestedCouponCode = input.couponCode ? normalizeCouponCode(input.couponCode) : '';
+  if (requestedCouponCode) {
+    const result = quoteCoupon(
+      db,
+      createdItems.map((entry) => ({
+        productId: entry.productId,
+        establishmentId: entry.establishmentId,
+        qty: entry.qty,
+        lineTotalXof: entry.lineTotalXof,
+      })),
+      requestedCouponCode,
+      nowIso
+    );
+    if (!result.ok) throw new Error(result.reason);
+    couponQuote = result.quote;
+    createdItems.forEach((entry, index) => {
+      const discountXof = couponQuote!.allocations[index]?.discountXof ?? 0;
+      if (discountXof <= 0) return;
+      const amounts = discountLineAmounts({
+        lineTotalXof: entry.lineTotalXof,
+        platformCommissionXof: entry.platformCommissionXof,
+        discountXof,
+      });
+      entry.discountXof = discountXof;
+      entry.lineTotalXof = amounts.discountedLineTotalXof;
+      entry.platformCommissionXof = amounts.discountedCommissionXof;
+    });
   }
 
   const subOrders: VendorSubOrder[] = [];
@@ -711,6 +758,7 @@ export function createMarketplaceOrder(
       subtotalXof: subTotal,
       platformCommissionXof: subComm,
       vendorNetXof: subTotal - subComm,
+      discountXof: items.reduce((s, i) => s + (i.discountXof ?? 0), 0),
       status: 'pending',
       fulfillmentMode: input.fulfillmentMode,
       updatedAt: nowIso,
@@ -736,6 +784,8 @@ export function createMarketplaceOrder(
     deliveryFeeXof,
     totalXof: subtotalXof + deliveryFeeXof,
     platformCommissionXof,
+    couponCode: couponQuote ? couponQuote.coupon.code : undefined,
+    discountXof: couponQuote ? couponQuote.discountXof : undefined,
     subOrders,
     idempotencyKey: input.idempotencyKey,
     createdAt: nowIso,
@@ -762,6 +812,13 @@ export function createMarketplaceOrder(
       inventoryMovements: nextMovements,
       orders: [order, ...db.orders],
       notifications,
+      marketplaceCoupons: couponQuote
+        ? (db.marketplaceCoupons ?? []).map((coupon) =>
+            coupon.id === couponQuote!.coupon.id
+              ? { ...coupon, usedCount: coupon.usedCount + 1 }
+              : coupon
+          )
+        : db.marketplaceCoupons,
       idempotencyKeys: [...db.idempotencyKeys, input.idempotencyKey],
     },
     {
@@ -770,11 +827,165 @@ export function createMarketplaceOrder(
       action: 'MARKETPLACE_ORDER_CREATED',
       entityType: 'order',
       entityId: order.reference,
-      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme : ${platformCommissionXof} FCFA).`,
+      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme : ${platformCommissionXof} FCFA)${couponQuote ? ` — code promo ${couponQuote.coupon.code} : −${formatXof(couponQuote.discountXof)}.` : '.'}`,
     }
   );
 
   return { db: updatedDb, order };
+}
+
+/** Création d'un code promo (salon vendeur ou plateforme webmaster). */
+export function createMarketplaceCoupon(
+  db: HairyCutDatabase,
+  input: {
+    code?: string;
+    description?: string;
+    establishmentId: string | null;
+    kind: 'percent' | 'fixed';
+    value: number;
+    minSubtotalXof?: number;
+    maxDiscountXof?: number;
+    expiresAt?: string;
+    usageLimit?: number;
+    createdByName: string;
+  }
+): { db: HairyCutDatabase; coupon: MarketplaceCoupon } {
+  if (input.establishmentId !== null && !db.establishments.some((e) => e.id === input.establishmentId)) {
+    throw new Error('Salon vendeur introuvable.');
+  }
+  const kind = input.kind === 'percent' ? 'percent' : 'fixed';
+  const value = Math.round(input.value);
+  if (kind === 'percent' && (value < 1 || value > 90)) {
+    throw new Error('Le pourcentage du code promo doit être entre 1 et 90 %.');
+  }
+  if (kind === 'fixed' && value < 1) {
+    throw new Error('Le montant du code promo doit être positif.');
+  }
+  const minSubtotalXof = Math.max(0, Math.round(input.minSubtotalXof ?? 0));
+  const maxDiscountXof =
+    input.maxDiscountXof !== undefined && input.maxDiscountXof > 0
+      ? Math.round(input.maxDiscountXof)
+      : undefined;
+  const nowIso = new Date().toISOString();
+  let code = input.code ? normalizeCouponCode(input.code) : '';
+  if (!code) code = generateCouponCode();
+  if (!/^[A-Z0-9][A-Z0-9-]{2,23}$/.test(code)) {
+    throw new Error('Code promo invalide : 3 à 24 caractères (lettres, chiffres, tirets).');
+  }
+  if (findCoupon(db, code)) {
+    throw new Error(`Le code « ${code} » existe déjà.`);
+  }
+  if (input.expiresAt && input.expiresAt <= nowIso) {
+    throw new Error('La date d’expiration doit être dans le futur.');
+  }
+  const usageLimit =
+    input.usageLimit !== undefined && input.usageLimit > 0
+      ? Math.round(input.usageLimit)
+      : undefined;
+
+  const coupon: MarketplaceCoupon = {
+    id: generateId('cpn'),
+    code,
+    description: (input.description ?? '').trim(),
+    establishmentId: input.establishmentId,
+    kind,
+    value,
+    minSubtotalXof,
+    maxDiscountXof,
+    expiresAt: input.expiresAt,
+    usageLimit,
+    usedCount: 0,
+    active: true,
+    createdByName: input.createdByName,
+    createdAt: nowIso,
+  };
+
+  const nextDb = appendAudit(
+    { ...db, marketplaceCoupons: [coupon, ...(db.marketplaceCoupons ?? [])] },
+    {
+      actorName: input.createdByName,
+      actorRole: input.establishmentId ? 'salon' : 'webmaster',
+      action: 'MARKETPLACE_COUPON_CREATED',
+      entityType: 'coupon',
+      entityId: coupon.code,
+      establishmentId: input.establishmentId ?? undefined,
+      details: `Code ${coupon.code} créé (${describeCoupon(coupon)}).`,
+    }
+  );
+  return { db: nextDb, coupon };
+}
+
+function resolveScopedCoupon(
+  db: HairyCutDatabase,
+  couponId: string,
+  establishmentId: string | null
+): MarketplaceCoupon {
+  const coupon = (db.marketplaceCoupons ?? []).find((entry) => entry.id === couponId);
+  if (!coupon) throw new Error('Code promo introuvable.');
+  if (coupon.establishmentId === null) {
+    if (establishmentId !== null) {
+      throw new Error('Les codes plateforme sont réservés au webmaster.');
+    }
+  } else if (coupon.establishmentId !== establishmentId) {
+    throw new Error('Ce code promo ne concerne pas votre salon.');
+  }
+  return coupon;
+}
+
+/** Activation/désactivation d'un code promo, dans son périmètre. */
+export function setMarketplaceCouponActive(
+  db: HairyCutDatabase,
+  input: {
+    couponId: string;
+    establishmentId: string | null;
+    active: boolean;
+    actorName: string;
+  }
+): { db: HairyCutDatabase; coupon: MarketplaceCoupon } {
+  const coupon = resolveScopedCoupon(db, input.couponId, input.establishmentId);
+  const updated: MarketplaceCoupon = { ...coupon, active: input.active };
+  const nextDb = appendAudit(
+    {
+      ...db,
+      marketplaceCoupons: (db.marketplaceCoupons ?? []).map((entry) =>
+        entry.id === coupon.id ? updated : entry
+      ),
+    },
+    {
+      actorName: input.actorName,
+      actorRole: input.establishmentId ? 'salon' : 'webmaster',
+      action: input.active ? 'MARKETPLACE_COUPON_ACTIVATED' : 'MARKETPLACE_COUPON_DEACTIVATED',
+      entityType: 'coupon',
+      entityId: coupon.code,
+      establishmentId: coupon.establishmentId ?? undefined,
+      details: `Code ${coupon.code} ${input.active ? 'activé' : 'désactivé'}.`,
+    }
+  );
+  return { db: nextDb, coupon: updated };
+}
+
+/** Suppression d'un code promo, dans son périmètre. */
+export function deleteMarketplaceCoupon(
+  db: HairyCutDatabase,
+  input: { couponId: string; establishmentId: string | null; actorName: string }
+): { db: HairyCutDatabase } {
+  const coupon = resolveScopedCoupon(db, input.couponId, input.establishmentId);
+  const nextDb = appendAudit(
+    {
+      ...db,
+      marketplaceCoupons: (db.marketplaceCoupons ?? []).filter((entry) => entry.id !== coupon.id),
+    },
+    {
+      actorName: input.actorName,
+      actorRole: input.establishmentId ? 'salon' : 'webmaster',
+      action: 'MARKETPLACE_COUPON_DELETED',
+      entityType: 'coupon',
+      entityId: coupon.code,
+      establishmentId: coupon.establishmentId ?? undefined,
+      details: `Code ${coupon.code} supprimé (${coupon.usedCount} utilisation(s) enregistrée(s)).`,
+    }
+  );
+  return { db: nextDb };
 }
 
 /** Restitue le stock d'une sous-commande annulée (mouvements « return »). */

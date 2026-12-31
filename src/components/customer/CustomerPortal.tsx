@@ -388,6 +388,11 @@ export function CustomerPortal({
                             <Package className="w-3.5 h-3.5" />
                             {sub.establishmentName}
                           </p>
+                          {(sub.discountXof ?? 0) > 0 && (
+                            <p className="mt-1 text-xs font-medium text-success">
+                              Remise code {ord.couponCode ?? ''} : −{formatXof(sub.discountXof ?? 0)}
+                            </p>
+                          )}
                           <ul className="mt-2 space-y-1.5 text-xs text-ink">
                             {sub.items.map((it) => {
                               const reviewable = REVIEWABLE_SUBORDER_STATUSES.includes(sub.status);
