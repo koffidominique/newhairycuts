@@ -91,7 +91,10 @@ import {
   isSubOrderPaid,
   listLocalSettlements,
   recordSubOrderPaymentLocal,
+  createMarketplaceCoupon,
   decideSubOrderReturn,
+  deleteMarketplaceCoupon,
+  setMarketplaceCouponActive,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
   countPendingTaskOccurrences,
@@ -140,6 +143,7 @@ import {
   MARKETPLACE_STATS_PERIOD_LABELS_FR,
   type MarketplaceStatsPeriod,
 } from '../../domain/marketplaceStats';
+import { describeCoupon, listEstablishmentCoupons } from '../../domain/marketplacePromotions';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -265,6 +269,16 @@ export function SalonDashboard({
   const [cancelSubTargetId, setCancelSubTargetId] = useState<string | null>(null);
   const [returnRestockById, setReturnRestockById] = useState<Record<string, boolean>>({});
   const [vendorStatsPeriod, setVendorStatsPeriod] = useState<MarketplaceStatsPeriod>('30d');
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    kind: 'percent' as 'percent' | 'fixed',
+    value: '20',
+    minSubtotalXof: '',
+    maxDiscountXof: '',
+    expiresDate: '',
+    usageLimit: '',
+    description: '',
+  });
   // Re-render quand la classe .dark bascule sur <html> : les couleurs Recharts
   // lues via themeVar() suivent alors le thème actif (tokens --hc-chart-*).
   const [, setThemeTick] = useState(0);
@@ -648,6 +662,10 @@ export function SalonDashboard({
     [db, establishment.id, vendorStatsPeriod]
   );
   const vendorStatsDailyMax = Math.max(1, ...vendorStats.daily.map((d) => d.netSalesXof));
+  const establishmentCoupons = useMemo(
+    () => listEstablishmentCoupons(db, establishment.id),
+    [db, establishment.id]
+  );
 
   const pendingSettlement = useMemo(
     () => collectPendingSettlementLocal(db, establishment.id),
@@ -860,6 +878,67 @@ export function SalonDashboard({
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
     } finally {
       setOrderBusy(false);
+    }
+  }
+
+  function handleCreateCoupon(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const result = createMarketplaceCoupon(db, {
+        code: couponForm.code || undefined,
+        description: couponForm.description,
+        establishmentId: establishment.id,
+        kind: couponForm.kind,
+        value: Number(couponForm.value),
+        minSubtotalXof: couponForm.minSubtotalXof === '' ? 0 : Number(couponForm.minSubtotalXof),
+        maxDiscountXof: couponForm.maxDiscountXof === '' ? undefined : Number(couponForm.maxDiscountXof),
+        expiresAt: couponForm.expiresDate ? `${couponForm.expiresDate}T23:59:59.000Z` : undefined,
+        usageLimit: couponForm.usageLimit === '' ? undefined : Number(couponForm.usageLimit),
+        createdByName: activeOperator.fullName,
+      });
+      onUpdateDb(result.db);
+      setCouponForm({
+        code: '',
+        kind: 'percent',
+        value: '20',
+        minSubtotalXof: '',
+        maxDiscountXof: '',
+        expiresDate: '',
+        usageLimit: '',
+        description: '',
+      });
+      onNotify(`Code promo ${result.coupon.code} créé.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    }
+  }
+
+  function handleToggleCoupon(couponId: string, active: boolean) {
+    try {
+      const result = setMarketplaceCouponActive(db, {
+        couponId,
+        establishmentId: establishment.id,
+        active,
+        actorName: activeOperator.fullName,
+      });
+      onUpdateDb(result.db);
+      onNotify(`Code ${result.coupon.code} ${active ? 'activé' : 'désactivé'}.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    }
+  }
+
+  function handleDeleteCoupon(couponId: string) {
+    try {
+      const result = deleteMarketplaceCoupon(db, {
+        couponId,
+        establishmentId: establishment.id,
+        actorName: activeOperator.fullName,
+      });
+      onUpdateDb(result.db);
+      onNotify('Code promo supprimé.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
     }
   }
 
@@ -2033,6 +2112,145 @@ export function SalonDashboard({
                       )}
                     </div>
                   </div>
+                </ElevatedCard>
+
+                <ElevatedCard className="p-5 space-y-4">
+                  <div>
+                    <h3 className="text-base font-bold">Mes codes promo</h3>
+                    <p className="text-xs text-ink mt-0.5">
+                      Ces codes ne s’appliquent qu’à vos articles. La remise est partagée au prorata entre
+                      commission plateforme et votre net vendeur.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleCreateCoupon} className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className={LABEL_CLASS}>Code (vide = généré)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        value={couponForm.code}
+                        maxLength={24}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, code: e.target.value.toUpperCase() }))}
+                        placeholder="Ex. COCO20"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Type</label>
+                      <select
+                        className={INPUT_CLASS}
+                        value={couponForm.kind}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, kind: e.target.value as 'percent' | 'fixed' }))}
+                      >
+                        <option value="percent">Pourcentage (%)</option>
+                        <option value="fixed">Montant fixe (XOF)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>{couponForm.kind === 'percent' ? 'Pourcentage' : 'Montant (XOF)'}</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={couponForm.kind === 'percent' ? 1 : 1}
+                        max={couponForm.kind === 'percent' ? 90 : undefined}
+                        required
+                        value={couponForm.value}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, value: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Plafond remise (XOF, optionnel)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={0}
+                        value={couponForm.maxDiscountXof}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, maxDiscountXof: e.target.value }))}
+                        placeholder="Aucun"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Sous-total min (XOF)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={0}
+                        value={couponForm.minSubtotalXof}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, minSubtotalXof: e.target.value }))}
+                        placeholder="0"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Expire le (optionnel)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="date"
+                        value={couponForm.expiresDate}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, expiresDate: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Limite d’utilisations</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={1}
+                        value={couponForm.usageLimit}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, usageLimit: e.target.value }))}
+                        placeholder="Illimité"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Note interne</label>
+                      <input
+                        className={INPUT_CLASS}
+                        value={couponForm.description}
+                        maxLength={120}
+                        onChange={(e) => setCouponForm((prev) => ({ ...prev, description: e.target.value }))}
+                        placeholder="Ex. Soldes d’hiver"
+                      />
+                    </div>
+                    <div className="col-span-2 md:col-span-4">
+                      <MotionButton type="submit" variant="accent" size="sm">
+                        Créer le code promo
+                      </MotionButton>
+                    </div>
+                  </form>
+
+                  {establishmentCoupons.length === 0 ? (
+                    <p className="text-xs text-ink">Aucun code promo pour le moment.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {establishmentCoupons.map((coupon) => (
+                        <li
+                          key={coupon.id}
+                          className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface border border-line"
+                        >
+                          <div>
+                            <p className="text-sm">
+                              <span className="font-mono font-bold">{coupon.code}</span> · {describeCoupon(coupon)}
+                            </p>
+                            <p className="text-xs text-muted mt-0.5">
+                              Utilisé {coupon.usedCount}
+                              {coupon.usageLimit ? ` / ${coupon.usageLimit}` : ''} fois
+                              {coupon.expiresAt ? ` · expire le ${coupon.expiresAt.slice(0, 10)}` : ''}
+                              {coupon.description ? ` · ${coupon.description}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`text-xs font-semibold ${coupon.active ? 'text-success' : 'text-danger'}`}>
+                              {coupon.active ? 'Actif' : 'Désactivé'}
+                            </span>
+                            <MotionButton size="sm" variant="secondary" onClick={() => handleToggleCoupon(coupon.id, !coupon.active)}>
+                              {coupon.active ? 'Désactiver' : 'Activer'}
+                            </MotionButton>
+                            <MotionButton size="sm" variant="danger" onClick={() => handleDeleteCoupon(coupon.id)}>
+                              Supprimer
+                            </MotionButton>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </ElevatedCard>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

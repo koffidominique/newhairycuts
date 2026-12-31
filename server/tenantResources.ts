@@ -36,6 +36,12 @@ import {
 } from '../src/domain/availability.ts';
 import { computeMarketplacePrice } from '../src/domain/pricing.ts';
 import {
+  discountLineAmounts,
+  normalizeCouponCode,
+  quoteCoupon,
+  type CouponQuote,
+} from '../src/domain/marketplacePromotions.ts';
+import {
   hasEstablishmentPermission,
   normalizeEstablishmentRole,
 } from '../src/domain/permissions.ts';
@@ -99,7 +105,8 @@ export type TenantResourceErrorCode =
   | 'PRODUCT_UNAVAILABLE'
   | 'QUOTA_EXCEEDED'
   | 'FEATURE_NOT_INCLUDED'
-  | 'INSUFFICIENT_STOCK';
+  | 'INSUFFICIENT_STOCK'
+  | 'INVALID_COUPON';
 
 export type TenantResourceResult<T> =
   | ({ ok: true } & T)
@@ -1511,6 +1518,7 @@ export interface CreateMarketplaceOrderInput {
   customerName?: string;
   customerPhone?: string;
   idempotencyKey?: string;
+  couponCode?: string;
 }
 
 function relationalOrderStatus(status: OrderStatus): string {
@@ -1605,6 +1613,26 @@ export async function createMarketplaceOrderOnServer(
       });
     }
 
+    // Code promo (même calcul que le checkout local) : validé sur le
+    // snapshot chargé pour mise à jour, avant toute mutation.
+    let couponQuote: CouponQuote | null = null;
+    const requestedCouponCode = input.couponCode ? normalizeCouponCode(input.couponCode) : '';
+    if (requestedCouponCode) {
+      const result = quoteCoupon(
+        payload,
+        lines.map((line) => ({
+          productId: line.product.id,
+          establishmentId: line.establishment.id,
+          qty: line.qty,
+          lineTotalXof: line.unitPriceXof * line.qty,
+        })),
+        requestedCouponCode,
+        new Date().toISOString()
+      );
+      if (!result.ok) return fail('INVALID_COUPON', result.reason);
+      couponQuote = result.quote;
+    }
+
     const nowIso = new Date().toISOString();
     const orderId = newId('ord');
     const orderRef = generateRefCode('CMD');
@@ -1612,7 +1640,7 @@ export async function createMarketplaceOrderOnServer(
     const movements = legacyArray<HairyCutDatabase['inventoryMovements'][number]>(payload, 'inventoryMovements');
 
     const byVendor = new Map<string, MarketplaceOrder['subOrders'][number]['items']>();
-    for (const line of lines) {
+    for (const [lineIndex, line] of lines.entries()) {
       const idx = products.findIndex((p) => p.id === line.product.id);
       products[idx] = { ...line.product, stockQty: line.product.stockQty - line.qty, updatedAt: nowIso };
       movements.unshift({
@@ -1628,6 +1656,12 @@ export async function createMarketplaceOrderOnServer(
         operatorName: customerName,
         createdAt: nowIso,
       });
+      const lineDiscountXof = couponQuote?.allocations[lineIndex]?.discountXof ?? 0;
+      const lineAmounts = discountLineAmounts({
+        lineTotalXof: line.unitPriceXof * line.qty,
+        platformCommissionXof: line.platformCommissionXof,
+        discountXof: lineDiscountXof,
+      });
       const list = byVendor.get(line.establishment.id) ?? [];
       list.push({
         productId: line.product.id,
@@ -1637,9 +1671,10 @@ export async function createMarketplaceOrderOnServer(
         vendorUnitPriceXof: line.vendorUnitPriceXof,
         unitPriceXof: line.unitPriceXof,
         qty: line.qty,
-        lineTotalXof: line.unitPriceXof * line.qty,
+        lineTotalXof: lineAmounts.discountedLineTotalXof,
         commissionRatePercent: commRate,
-        platformCommissionXof: line.platformCommissionXof,
+        platformCommissionXof: lineAmounts.discountedCommissionXof,
+        discountXof: lineDiscountXof > 0 ? lineDiscountXof : undefined,
       });
       byVendor.set(line.establishment.id, list);
     }
@@ -1660,6 +1695,7 @@ export async function createMarketplaceOrderOnServer(
         subtotalXof,
         platformCommissionXof,
         vendorNetXof: subtotalXof - platformCommissionXof,
+        discountXof: items.reduce((sum, i) => sum + (i.discountXof ?? 0), 0),
         status: 'pending',
         fulfillmentMode: input.fulfillmentMode,
         updatedAt: nowIso,
@@ -1683,11 +1719,20 @@ export async function createMarketplaceOrderOnServer(
       deliveryFeeXof,
       totalXof: subtotalXof + deliveryFeeXof,
       platformCommissionXof,
+      couponCode: couponQuote ? couponQuote.coupon.code : undefined,
+      discountXof: couponQuote ? couponQuote.discountXof : undefined,
       subOrders,
       idempotencyKey: input.idempotencyKey,
       createdAt: nowIso,
     };
 
+    if (couponQuote) {
+      payload.marketplaceCoupons = (payload.marketplaceCoupons ?? []).map((coupon) =>
+        coupon.id === couponQuote!.coupon.id
+          ? { ...coupon, usedCount: coupon.usedCount + 1 }
+          : coupon
+      );
+    }
     payload.products = products;
     payload.inventoryMovements = movements;
     payload.orders = [order, ...legacyArray<MarketplaceOrder>(payload, 'orders')];
@@ -1715,7 +1760,7 @@ export async function createMarketplaceOrderOnServer(
       action: 'MARKETPLACE_ORDER_CREATED',
       entityType: 'order',
       entityId: order.reference,
-      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme serveur +${commRate} % : ${platformCommissionXof} FCFA).`,
+      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme serveur +${commRate} % : ${platformCommissionXof} FCFA)${couponQuote ? ` — code promo ${couponQuote.coupon.code} : −${couponQuote.discountXof} FCFA` : ''}.`,
       createdAt: nowIso,
     });
 
@@ -1773,7 +1818,7 @@ export async function createMarketplaceOrderOnServer(
       action: 'MARKETPLACE_ORDER_CREATED',
       entityType: 'order',
       entityId: order.reference,
-      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (prix serveur).`,
+      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (prix serveur)${couponQuote ? ` — code promo ${couponQuote.coupon.code} : −${couponQuote.discountXof} FCFA` : ''}.`,
       establishmentId: subOrders[0]?.establishmentId ?? vendorIds.values().next().value ?? '',
     });
     return { ok: true, order, idempotentReplay: false };
@@ -1785,6 +1830,7 @@ function filteredOrderForVendor(order: MarketplaceOrder, establishmentId: string
   const subtotalXof = subOrders.reduce((sum, s) => sum + s.subtotalXof, 0);
   const platformCommissionXof = subOrders.reduce((sum, s) => sum + s.platformCommissionXof, 0);
   const deliveryFeeXof = subOrders.length === order.subOrders.length ? order.deliveryFeeXof : 0;
+  const discountXof = subOrders.reduce((sum, sub) => sum + (sub.discountXof ?? 0), 0);
   return {
     ...order,
     subOrders,
@@ -1792,6 +1838,8 @@ function filteredOrderForVendor(order: MarketplaceOrder, establishmentId: string
     platformCommissionXof,
     deliveryFeeXof,
     totalXof: subtotalXof + deliveryFeeXof,
+    discountXof: discountXof > 0 ? discountXof : undefined,
+    couponCode: discountXof > 0 ? order.couponCode : undefined,
   };
 }
 

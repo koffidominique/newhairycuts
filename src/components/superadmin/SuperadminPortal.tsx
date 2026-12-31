@@ -35,6 +35,7 @@ import {
   buildPlatformMarketplaceReportRows,
   computePlatformMarketplaceStats,
 } from '../../domain/marketplaceStats';
+import { describeCoupon, listPlatformCoupons } from '../../domain/marketplacePromotions';
 import {
   ElevatedCard,
   INPUT_CLASS,
@@ -46,8 +47,11 @@ import {
 import {
   approveSalonPublication,
   computeMarketplacePrice,
+  createMarketplaceCoupon,
+  deleteMarketplaceCoupon,
   moderateMarketplaceProduct,
   reviewSubscriptionPayment,
+  setMarketplaceCouponActive,
   toggleOrganizationSuspension,
   updateSubscriptionPlan,
   webmasterUpdateOrderStatus,
@@ -108,6 +112,16 @@ export function SuperadminPortal({
   onConsumeNewAdminPath?: () => void;
 }) {
   const [section, setSection] = useState<AdminNavSection>('overview');
+  const [platformCouponForm, setPlatformCouponForm] = useState({
+    code: '',
+    kind: 'percent' as 'percent' | 'fixed',
+    value: '10',
+    minSubtotalXof: '',
+    maxDiscountXof: '',
+    expiresDate: '',
+    usageLimit: '',
+    description: '',
+  });
   const [pendingApplicationsCount, setPendingApplicationsCount] = useState(0);
 
   useEffect(() => {
@@ -490,6 +504,7 @@ export function SuperadminPortal({
   })();
 
   const platformMarketplaceStats = computePlatformMarketplaceStats(db, 'all');
+  const platformCoupons = listPlatformCoupons(db);
   const platformStatsByEstablishment = new Map(
     platformMarketplaceStats.rows.map((row) => [row.establishmentId, row])
   );
@@ -1154,6 +1169,219 @@ export function SuperadminPortal({
                       {platformMarketplaceStats.totals.returnRatePercent} %)
                     </span>
                   </div>
+                </ElevatedCard>
+
+                <ElevatedCard className="p-5 space-y-4">
+                  <div>
+                    <h3 className="text-base font-bold">Codes promo plateforme</h3>
+                    <p className="text-xs text-ink mt-0.5">
+                      Applicables à tout le panier, tous salons vendeurs confondus. La remise est partagée au
+                      prorata entre commission plateforme et net vendeur de chaque sous-commande concernée.
+                    </p>
+                  </div>
+                  <form
+                    className="grid grid-cols-2 md:grid-cols-4 gap-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      try {
+                        const result = createMarketplaceCoupon(db, {
+                          code: platformCouponForm.code || undefined,
+                          description: platformCouponForm.description,
+                          establishmentId: null,
+                          kind: platformCouponForm.kind,
+                          value: Number(platformCouponForm.value),
+                          minSubtotalXof:
+                            platformCouponForm.minSubtotalXof === '' ? 0 : Number(platformCouponForm.minSubtotalXof),
+                          maxDiscountXof:
+                            platformCouponForm.maxDiscountXof === '' ? undefined : Number(platformCouponForm.maxDiscountXof),
+                          expiresAt: platformCouponForm.expiresDate
+                            ? `${platformCouponForm.expiresDate}T23:59:59.000Z`
+                            : undefined,
+                          usageLimit:
+                            platformCouponForm.usageLimit === '' ? undefined : Number(platformCouponForm.usageLimit),
+                          createdByName: adminEmail ?? 'Webmaster',
+                        });
+                        onUpdateDb(result.db);
+                        setPlatformCouponForm({
+                          code: '',
+                          kind: 'percent',
+                          value: '10',
+                          minSubtotalXof: '',
+                          maxDiscountXof: '',
+                          expiresDate: '',
+                          usageLimit: '',
+                          description: '',
+                        });
+                        onNotify(`Code plateforme ${result.coupon.code} créé.`, 'success');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                      }
+                    }}
+                  >
+                    <div>
+                      <label className={LABEL_CLASS}>Code (vide = généré)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        value={platformCouponForm.code}
+                        maxLength={24}
+                        onChange={(e) =>
+                          setPlatformCouponForm((prev) => ({ ...prev, code: e.target.value.toUpperCase() }))
+                        }
+                        placeholder="Ex. BIENVENUE10"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Type</label>
+                      <select
+                        className={INPUT_CLASS}
+                        value={platformCouponForm.kind}
+                        onChange={(e) =>
+                          setPlatformCouponForm((prev) => ({ ...prev, kind: e.target.value as 'percent' | 'fixed' }))
+                        }
+                      >
+                        <option value="percent">Pourcentage (%)</option>
+                        <option value="fixed">Montant fixe (XOF)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>{platformCouponForm.kind === 'percent' ? 'Pourcentage' : 'Montant (XOF)'}</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={1}
+                        max={platformCouponForm.kind === 'percent' ? 90 : undefined}
+                        required
+                        value={platformCouponForm.value}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, value: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Plafond remise (XOF, optionnel)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={0}
+                        value={platformCouponForm.maxDiscountXof}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, maxDiscountXof: e.target.value }))}
+                        placeholder="Aucun"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Sous-total min (XOF)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={0}
+                        value={platformCouponForm.minSubtotalXof}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, minSubtotalXof: e.target.value }))}
+                        placeholder="0"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Expire le (optionnel)</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="date"
+                        value={platformCouponForm.expiresDate}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, expiresDate: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Limite d’utilisations</label>
+                      <input
+                        className={INPUT_CLASS}
+                        type="number"
+                        min={1}
+                        value={platformCouponForm.usageLimit}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, usageLimit: e.target.value }))}
+                        placeholder="Illimité"
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Note interne</label>
+                      <input
+                        className={INPUT_CLASS}
+                        value={platformCouponForm.description}
+                        maxLength={120}
+                        onChange={(e) => setPlatformCouponForm((prev) => ({ ...prev, description: e.target.value }))}
+                        placeholder="Ex. Campagne lancement"
+                      />
+                    </div>
+                    <div className="col-span-2 md:col-span-4">
+                      <MotionButton type="submit" variant="accent" size="sm">
+                        Créer le code plateforme
+                      </MotionButton>
+                    </div>
+                  </form>
+
+                  {platformCoupons.length === 0 ? (
+                    <p className="text-xs text-ink">Aucun code plateforme pour le moment.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {platformCoupons.map((coupon) => (
+                        <li
+                          key={coupon.id}
+                          className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface border border-line"
+                        >
+                          <div>
+                            <p className="text-sm">
+                              <span className="font-mono font-bold">{coupon.code}</span> · {describeCoupon(coupon)}
+                            </p>
+                            <p className="text-xs text-muted mt-0.5">
+                              Utilisé {coupon.usedCount}
+                              {coupon.usageLimit ? ` / ${coupon.usageLimit}` : ''} fois
+                              {coupon.expiresAt ? ` · expire le ${coupon.expiresAt.slice(0, 10)}` : ''}
+                              {coupon.description ? ` · ${coupon.description}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`text-xs font-semibold ${coupon.active ? 'text-success' : 'text-danger'}`}>
+                              {coupon.active ? 'Actif' : 'Désactivé'}
+                            </span>
+                            <MotionButton
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                try {
+                                  const result = setMarketplaceCouponActive(db, {
+                                    couponId: coupon.id,
+                                    establishmentId: null,
+                                    active: !coupon.active,
+                                    actorName: adminEmail ?? 'Webmaster',
+                                  });
+                                  onUpdateDb(result.db);
+                                  onNotify(`Code ${coupon.code} ${coupon.active ? 'désactivé' : 'activé'}.`, 'success');
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                                }
+                              }}
+                            >
+                              {coupon.active ? 'Désactiver' : 'Activer'}
+                            </MotionButton>
+                            <MotionButton
+                              size="sm"
+                              variant="danger"
+                              onClick={() => {
+                                try {
+                                  const result = deleteMarketplaceCoupon(db, {
+                                    couponId: coupon.id,
+                                    establishmentId: null,
+                                    actorName: adminEmail ?? 'Webmaster',
+                                  });
+                                  onUpdateDb(result.db);
+                                  onNotify(`Code ${coupon.code} supprimé.`, 'success');
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                                }
+                              }}
+                            >
+                              Supprimer
+                            </MotionButton>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </ElevatedCard>
 
                 {/* 1. Product validation queue & catalog */}
