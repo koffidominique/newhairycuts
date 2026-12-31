@@ -24,6 +24,7 @@ import {
   TrendingUp,
   Zap,
   Tag,
+  Gift,
 } from 'lucide-react';
 import type {
   AppUniverse,
@@ -38,6 +39,13 @@ import { formatDateTimeFr, formatXof, generateId, todayIsoDate } from '../../uti
 import { FEATURE_LABELS, resolvePlanFeatures } from '../../domain/featureCatalog';
 import { resolveCartAddition } from '../../domain/marketplaceCart';
 import { quoteCoupon, type CouponQuoteResult } from '../../domain/marketplacePromotions';
+import {
+  getLoyaltyAccount,
+  loyaltyCustomerKey,
+  quoteLoyaltyRedemption,
+  resolveLoyaltySettings,
+  type LoyaltyQuoteResult,
+} from '../../domain/marketplaceLoyalty';
 import {
   findReviewablePurchase,
   getProductReviews,
@@ -222,6 +230,8 @@ export function PublicPortal({
   const [checkoutAddress, setCheckoutAddress] = useState(clientPrefs.address);
   const [couponInput, setCouponInput] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null);
+  const [loyaltyPointsInput, setLoyaltyPointsInput] = useState('');
+  const [appliedLoyaltyPoints, setAppliedLoyaltyPoints] = useState<number | null>(null);
 
   const publishedSalons = useMemo(() => {
     const published = db.establishments.filter((e) => e.isPublished && e.status === 'active');
@@ -337,6 +347,67 @@ export function PublicPortal({
   }, [appliedCouponCode, cartDetails, db]);
   const couponDiscountXof = couponQuoteResult?.ok ? couponQuoteResult.quote.discountXof : 0;
 
+  // Points boutique : solde du compte (clé = téléphone de commande) et
+  // devis d'échange en direct — revalidé au checkout. Non cumulable
+  // avec un code promo.
+  const loyaltySettings = resolveLoyaltySettings(db);
+  const loyaltyIdentity = { customerPhone: checkoutPhone, customerName: checkoutName };
+  const loyaltyBalance =
+    getLoyaltyAccount(db, loyaltyCustomerKey(loyaltyIdentity))?.balancePoints ?? 0;
+  const loyaltyQuoteResult: LoyaltyQuoteResult | null = useMemo(() => {
+    if (appliedLoyaltyPoints == null) return null;
+    return quoteLoyaltyRedemption(
+      db,
+      loyaltyIdentity,
+      cartDetails.map((item) => ({
+        productId: item.productId,
+        establishmentId: item.establishmentId,
+        qty: item.qty,
+        lineTotalXof: item.lineTotalXof,
+      })),
+      appliedLoyaltyPoints
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedLoyaltyPoints, cartDetails, db, checkoutPhone, checkoutName]);
+  const loyaltyDiscountXof = loyaltyQuoteResult?.ok ? loyaltyQuoteResult.quote.discountXof : 0;
+  const loyaltyMaxUsablePoints = Math.min(
+    loyaltyBalance,
+    Math.floor(
+      Math.floor((cartSubtotal * loyaltySettings.maxRedeemPercentOfSubtotal) / 100) /
+        Math.max(1, loyaltySettings.pointValueXof)
+    )
+  );
+
+  function handleApplyLoyalty(pointsToUse?: number) {
+    const points = Math.round(pointsToUse ?? Number(loyaltyPointsInput.replace(/\s/g, '')));
+    if (!Number.isFinite(points) || points <= 0) {
+      onNotify('Indiquez un nombre de points à échanger.', 'error');
+      return;
+    }
+    const result = quoteLoyaltyRedemption(
+      db,
+      loyaltyIdentity,
+      cartDetails.map((item) => ({
+        productId: item.productId,
+        establishmentId: item.establishmentId,
+        qty: item.qty,
+        lineTotalXof: item.lineTotalXof,
+      })),
+      points
+    );
+    if (!result.ok) {
+      onNotify(result.reason, 'error');
+      return;
+    }
+    setAppliedCouponCode(null);
+    setCouponInput('');
+    setAppliedLoyaltyPoints(result.quote.pointsUsed);
+    onNotify(
+      `${result.quote.pointsUsed} pts échangés : −${formatXof(result.quote.discountXof)} (solde restant : ${result.quote.balanceAfterPoints} pts).`,
+      'success'
+    );
+  }
+
   function handleApplyCoupon() {
     const code = couponInput.trim();
     if (!code) return;
@@ -355,6 +426,8 @@ export function PublicPortal({
       return;
     }
     setAppliedCouponCode(result.quote.coupon.code);
+    setAppliedLoyaltyPoints(null);
+    setLoyaltyPointsInput('');
     onNotify(
       `Code ${result.quote.coupon.code} appliqué : −${formatXof(result.quote.discountXof)}.`,
       'success'
@@ -528,12 +601,15 @@ export function PublicPortal({
             customerPhone: checkoutPhone,
             idempotencyKey: generateId('idem_ord'),
             couponCode: couponQuoteResult?.ok ? appliedCouponCode ?? undefined : undefined,
+            loyaltyPointsToUse: loyaltyQuoteResult?.ok ? appliedLoyaltyPoints ?? undefined : undefined,
           },
           userToken
         );
         onChangeCart([]);
         setAppliedCouponCode(null);
         setCouponInput('');
+        setAppliedLoyaltyPoints(null);
+        setLoyaltyPointsInput('');
         setCartOpen(false);
         onNotify(
           `Commande ${order.reference} enregistrée (total ${formatXof(order.totalXof)})`,
@@ -553,11 +629,14 @@ export function PublicPortal({
         cartItems: cart,
         idempotencyKey: generateId('idem_ord'),
         couponCode: couponQuoteResult?.ok ? appliedCouponCode ?? undefined : undefined,
+        loyaltyPointsToUse: loyaltyQuoteResult?.ok ? appliedLoyaltyPoints ?? undefined : undefined,
       });
       onUpdateDb(nextDb);
       onChangeCart([]);
       setAppliedCouponCode(null);
       setCouponInput('');
+      setAppliedLoyaltyPoints(null);
+      setLoyaltyPointsInput('');
       setCartOpen(false);
       onNotify(
         `Commande ${order.reference} enregistrée (total ${formatXof(order.totalXof)})`,
@@ -2532,6 +2611,80 @@ export function PublicPortal({
               )}
             </div>
 
+            {loyaltySettings.enabled && (
+              <div className="space-y-2">
+                <label className={LABEL_CLASS} htmlFor="cart-loyalty-points">
+                  Points boutique — solde : {loyaltyBalance} pts
+                </label>
+                {appliedLoyaltyPoints != null && loyaltyQuoteResult?.ok ? (
+                  <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-surface border border-line text-sm">
+                    <span className="flex items-center gap-2 font-semibold">
+                      <Gift className="w-4 h-4 shrink-0" />
+                      {loyaltyQuoteResult.quote.pointsUsed} pts : −{formatXof(loyaltyDiscountXof)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedLoyaltyPoints(null);
+                        setLoyaltyPointsInput('');
+                      }}
+                      className="text-xs font-medium text-danger hover:underline underline-offset-4 cursor-pointer"
+                    >
+                      Retirer
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      id="cart-loyalty-points"
+                      type="number"
+                      min={loyaltySettings.minRedeemPoints}
+                      step={1}
+                      value={loyaltyPointsInput}
+                      onChange={(e) => setLoyaltyPointsInput(e.target.value)}
+                      placeholder={`Min. ${loyaltySettings.minRedeemPoints} pts`}
+                      disabled={!!appliedCouponCode || loyaltyBalance < loyaltySettings.minRedeemPoints}
+                      className={INPUT_CLASS}
+                    />
+                    <MotionButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={
+                        !!appliedCouponCode ||
+                        loyaltyBalance < loyaltySettings.minRedeemPoints ||
+                        !loyaltyPointsInput.trim()
+                      }
+                      onClick={() => handleApplyLoyalty()}
+                    >
+                      Échanger
+                    </MotionButton>
+                  </div>
+                )}
+                {appliedLoyaltyPoints != null && loyaltyQuoteResult && !loyaltyQuoteResult.ok && (
+                  <p className="text-xs text-danger">{loyaltyQuoteResult.reason}</p>
+                )}
+                <p className="text-[11px] text-muted">
+                  1 pt = {formatXof(loyaltySettings.pointValueXof)} · échange dès{' '}
+                  {loyaltySettings.minRedeemPoints} pts, jusqu’à {loyaltySettings.maxRedeemPercentOfSubtotal} % du
+                  panier. Non cumulable avec un code promo.
+                  {loyaltyMaxUsablePoints >= loyaltySettings.minRedeemPoints && appliedLoyaltyPoints == null && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        disabled={!!appliedCouponCode}
+                        onClick={() => handleApplyLoyalty(loyaltyMaxUsablePoints)}
+                        className="font-semibold underline underline-offset-2 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Utiliser {loyaltyMaxUsablePoints} pts
+                      </button>
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
+
             <div className="p-4 rounded-xl bg-surface border border-line space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-ink">Sous-total</span>
@@ -2543,13 +2696,19 @@ export function PublicPortal({
                   <span className="font-mono tabular-nums">−{formatXof(couponDiscountXof)}</span>
                 </div>
               )}
+              {loyaltyDiscountXof > 0 && (
+                <div className="flex justify-between text-success font-medium">
+                  <span>Remise points boutique ({loyaltyQuoteResult?.ok ? loyaltyQuoteResult.quote.pointsUsed : 0} pts)</span>
+                  <span className="font-mono tabular-nums">−{formatXof(loyaltyDiscountXof)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-ink">Frais de livraison</span>
                 <span className="font-mono tabular-nums">{formatXof(deliveryFee)}</span>
               </div>
               <div className="pt-2 border-t border-line flex justify-between font-bold text-ink">
                 <span>Total à régler</span>
-                <span className="font-mono tabular-nums">{formatXof(cartSubtotal - couponDiscountXof + deliveryFee)}</span>
+                <span className="font-mono tabular-nums">{formatXof(cartSubtotal - couponDiscountXof - loyaltyDiscountXof + deliveryFee)}</span>
               </div>
               <p className="text-[11px] text-ink flex items-center gap-1.5 pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />

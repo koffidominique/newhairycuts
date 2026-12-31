@@ -54,6 +54,12 @@ import {
   getSubOrderReturn,
   RETURN_REQUEST_STATUS_LABELS_FR,
 } from '../../domain/marketplaceReturns';
+import {
+  getLoyaltyAccount,
+  listCustomerLoyaltyTransactions,
+  loyaltyCustomerKey,
+  resolveLoyaltySettings,
+} from '../../domain/marketplaceLoyalty';
 
 interface CustomerPortalProps {
   db: HairyCutDatabase;
@@ -124,6 +130,11 @@ export function CustomerPortal({
   const [address, setAddress] = useState(prefs.address);
 
   const clientProfile = db.customers.find((c) => c.id === 'cus_1');
+  const loyaltySettings = resolveLoyaltySettings(db);
+  const loyaltyKey = loyaltyCustomerKey({ customerPhone: prefs.phone, customerName: prefs.fullName });
+  const loyaltyAccount = getLoyaltyAccount(db, loyaltyKey);
+  const loyaltyBalance = loyaltyAccount?.balancePoints ?? 0;
+  const loyaltyHistory = listCustomerLoyaltyTransactions(db, loyaltyKey, 30);
   const myBookings = db.bookings.filter(
     (b) =>
       b.customerName.toLowerCase() === prefs.fullName.trim().toLowerCase() ||
@@ -659,26 +670,78 @@ export function CustomerPortal({
           )}
 
           {section === 'loyalty' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <ElevatedCard className="p-6">
-                <Award className="w-6 h-6 text-ink mb-3" />
-                <p className="text-xs text-ink">Points fidélité cumulés</p>
-                <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
-                  {clientProfile?.loyaltyPoints ?? 0} pts
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <ElevatedCard className="p-6">
+                  <Award className="w-6 h-6 text-ink mb-3" />
+                  <p className="text-xs text-ink">Solde points boutique</p>
+                  <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
+                    {loyaltyBalance} pts
+                  </p>
+                  <p className="text-xs text-muted mt-1">
+                    ≈ {formatXof(loyaltyBalance * loyaltySettings.pointValueXof)} de remise au panier
+                  </p>
+                </ElevatedCard>
+                <ElevatedCard className="p-6">
+                  <p className="text-xs text-ink">Points gagnés (total)</p>
+                  <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
+                    {loyaltyAccount?.lifetimeEarnedPoints ?? 0} pts
+                  </p>
+                </ElevatedCard>
+                <ElevatedCard className="p-6">
+                  <p className="text-xs text-ink">Points échangés (total)</p>
+                  <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
+                    {loyaltyAccount?.lifetimeRedeemedPoints ?? 0} pts
+                  </p>
+                </ElevatedCard>
+              </div>
+
+              {loyaltySettings.enabled ? (
+                <p className="text-xs text-muted">
+                  Vous gagnez 1 pt par tranche de {formatXof(loyaltySettings.earnUnitXof)} achetée dans la
+                  boutique (à la livraison). Chaque point vaut {formatXof(loyaltySettings.pointValueXof)} :
+                  échangeables dès {loyaltySettings.minRedeemPoints} pts, jusqu’à{' '}
+                  {loyaltySettings.maxRedeemPercentOfSubtotal} % du panier, au moment du paiement.
                 </p>
-              </ElevatedCard>
-              <ElevatedCard className="p-6">
-                <p className="text-xs text-ink">Visites enregistrées</p>
-                <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
-                  {clientProfile?.totalVisits ?? 0}
+              ) : (
+                <p className="text-xs text-muted">
+                  Le programme de points boutique est momentanément désactivé : vos points sont conservés.
                 </p>
-              </ElevatedCard>
+              )}
+
               <ElevatedCard className="p-6">
-                <p className="text-xs text-ink">Dépenses cumulées</p>
-                <p className="mt-1 text-3xl font-extrabold font-mono tabular-nums">
-                  {formatXof(clientProfile?.totalSpentXof ?? 0)}
-                </p>
+                <h3 className="font-bold mb-3">Historique de vos points</h3>
+                {loyaltyHistory.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    Aucun mouvement pour le moment : vos achats boutique livrés créditent des points ici.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {loyaltyHistory.map((tx) => (
+                      <li key={tx.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{tx.label}</p>
+                          <p className="text-xs text-muted">
+                            {formatDateTimeFr(tx.createdAt)} — solde après : {tx.balanceAfter} pts
+                          </p>
+                        </div>
+                        <span
+                          className={`font-mono font-bold tabular-nums shrink-0 ${
+                            tx.points >= 0 ? 'text-success' : 'text-danger'
+                          }`}
+                        >
+                          {tx.points >= 0 ? `+${tx.points}` : tx.points} pts
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </ElevatedCard>
+
+              <p className="text-[11px] text-muted">
+                Salon : {clientProfile?.totalVisits ?? 0} visites · {formatXof(clientProfile?.totalSpentXof ?? 0)}{' '}
+                de dépenses cumulées en salon.
+              </p>
             </div>
           )}
 

@@ -42,6 +42,14 @@ import {
   type CouponQuote,
 } from '../src/domain/marketplacePromotions.ts';
 import {
+  computeEarnedPoints,
+  loyaltyCustomerKey,
+  postLoyaltyTransaction,
+  quoteLoyaltyRedemption,
+  resolveLoyaltySettings,
+  type LoyaltyQuote,
+} from '../src/domain/marketplaceLoyalty.ts';
+import {
   hasEstablishmentPermission,
   normalizeEstablishmentRole,
 } from '../src/domain/permissions.ts';
@@ -106,7 +114,8 @@ export type TenantResourceErrorCode =
   | 'QUOTA_EXCEEDED'
   | 'FEATURE_NOT_INCLUDED'
   | 'INSUFFICIENT_STOCK'
-  | 'INVALID_COUPON';
+  | 'INVALID_COUPON'
+  | 'INVALID_LOYALTY_REDEMPTION';
 
 export type TenantResourceResult<T> =
   | ({ ok: true } & T)
@@ -1519,6 +1528,7 @@ export interface CreateMarketplaceOrderInput {
   customerPhone?: string;
   idempotencyKey?: string;
   couponCode?: string;
+  loyaltyPointsToUse?: number;
 }
 
 function relationalOrderStatus(status: OrderStatus): string {
@@ -1616,7 +1626,14 @@ export async function createMarketplaceOrderOnServer(
     // Code promo (même calcul que le checkout local) : validé sur le
     // snapshot chargé pour mise à jour, avant toute mutation.
     let couponQuote: CouponQuote | null = null;
+    let loyaltyQuote: LoyaltyQuote | null = null;
     const requestedCouponCode = input.couponCode ? normalizeCouponCode(input.couponCode) : '';
+    if (requestedCouponCode && (input.loyaltyPointsToUse ?? 0) > 0) {
+      return fail(
+        'INVALID_LOYALTY_REDEMPTION',
+        'Le code promo et les points de fidélité ne se cumulent pas sur une même commande.'
+      );
+    }
     if (requestedCouponCode) {
       const result = quoteCoupon(
         payload,
@@ -1631,6 +1648,21 @@ export async function createMarketplaceOrderOnServer(
       );
       if (!result.ok) return fail('INVALID_COUPON', result.reason);
       couponQuote = result.quote;
+    }
+    if (!couponQuote && (input.loyaltyPointsToUse ?? 0) > 0) {
+      const loyaltyResult = quoteLoyaltyRedemption(
+        payload,
+        { customerUserId: actor?.userId ?? undefined, customerPhone, customerName },
+        lines.map((line) => ({
+          productId: line.product.id,
+          establishmentId: line.establishment.id,
+          qty: line.qty,
+          lineTotalXof: line.unitPriceXof * line.qty,
+        })),
+        input.loyaltyPointsToUse ?? 0
+      );
+      if (!loyaltyResult.ok) return fail('INVALID_LOYALTY_REDEMPTION', loyaltyResult.reason);
+      loyaltyQuote = loyaltyResult.quote;
     }
 
     const nowIso = new Date().toISOString();
@@ -1656,7 +1688,10 @@ export async function createMarketplaceOrderOnServer(
         operatorName: customerName,
         createdAt: nowIso,
       });
-      const lineDiscountXof = couponQuote?.allocations[lineIndex]?.discountXof ?? 0;
+      const lineDiscountXof =
+        couponQuote?.allocations[lineIndex]?.discountXof ??
+        loyaltyQuote?.allocations[lineIndex]?.discountXof ??
+        0;
       const lineAmounts = discountLineAmounts({
         lineTotalXof: line.unitPriceXof * line.qty,
         platformCommissionXof: line.platformCommissionXof,
@@ -1720,7 +1755,9 @@ export async function createMarketplaceOrderOnServer(
       totalXof: subtotalXof + deliveryFeeXof,
       platformCommissionXof,
       couponCode: couponQuote ? couponQuote.coupon.code : undefined,
-      discountXof: couponQuote ? couponQuote.discountXof : undefined,
+      discountXof: couponQuote ? couponQuote.discountXof : loyaltyQuote?.discountXof,
+      loyaltyPointsUsed: loyaltyQuote ? loyaltyQuote.pointsUsed : undefined,
+      loyaltyDiscountXof: loyaltyQuote ? loyaltyQuote.discountXof : undefined,
       subOrders,
       idempotencyKey: input.idempotencyKey,
       createdAt: nowIso,
@@ -1732,6 +1769,23 @@ export async function createMarketplaceOrderOnServer(
           ? { ...coupon, usedCount: coupon.usedCount + 1 }
           : coupon
       );
+    }
+    if (loyaltyQuote) {
+      const posted = postLoyaltyTransaction({
+        accounts: payload.loyaltyAccounts ?? [],
+        transactions: payload.loyaltyTransactions ?? [],
+        identity: { customerUserId: actor?.userId ?? undefined, customerPhone, customerName },
+        customerKey: loyaltyCustomerKey({ customerUserId: actor?.userId ?? undefined, customerPhone, customerName }),
+        deltaPoints: -loyaltyQuote.pointsUsed,
+        type: 'redeem',
+        label: `Points échangés — commande ${orderRef}`,
+        orderId,
+        reference: orderRef,
+        id: newId('loy'),
+        nowIso,
+      });
+      payload.loyaltyAccounts = posted.accounts;
+      payload.loyaltyTransactions = posted.transactions;
     }
     payload.products = products;
     payload.inventoryMovements = movements;
@@ -2092,6 +2146,58 @@ export async function updateSubOrderStatus(
       `UPDATE ${NEON_SCHEMA}.marketplace_vendor_sub_orders SET status = $2, updated_at = NOW() WHERE id = $1`,
       [subOrderId, relationalOrderStatus(status)]
     );
+    if (status === 'delivered' && !sub.loyaltyCreditedAt) {
+      const points = computeEarnedPoints(sub.subtotalXof, resolveLoyaltySettings(payload));
+      sub.loyaltyCreditedAt = sub.updatedAt;
+      sub.loyaltyPointsCredited = points;
+      if (points > 0) {
+        const identity = {
+          customerUserId: order.customerUserId,
+          customerPhone: order.customerPhone,
+          customerName: order.customerName,
+        };
+        const posted = postLoyaltyTransaction({
+          accounts: payload.loyaltyAccounts ?? [],
+          transactions: payload.loyaltyTransactions ?? [],
+          identity,
+          customerKey: loyaltyCustomerKey(identity),
+          deltaPoints: points,
+          type: 'earn',
+          label: `Points boutique — ${sub.reference}`,
+          orderId: order.id,
+          subOrderId: sub.id,
+          reference: sub.reference,
+          id: newId('loy'),
+          nowIso: sub.updatedAt,
+        });
+        payload.loyaltyAccounts = posted.accounts;
+        payload.loyaltyTransactions = posted.transactions;
+        const notificationsAfterEarn = legacyArray<HairyCutDatabase['notifications'][number]>(payload, 'notifications');
+        notificationsAfterEarn.unshift({
+          id: newId('notif'),
+          title: 'Points fidélité crédités',
+          message: `+${points} pts pour la commande ${order.reference} — solde boutique : ${posted.account.balancePoints} pts.`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'customer',
+          userId: order.customerUserId,
+          establishmentId,
+          createdAt: sub.updatedAt,
+        });
+        payload.notifications = notificationsAfterEarn;
+        appendLegacyAudit(payload, {
+          id: newId('aud'),
+          actorName: actor.fullName,
+          actorRole: membership.roleCode,
+          action: 'LOYALTY_POINTS_EARNED',
+          entityType: 'sub_order',
+          entityId: sub.reference,
+          details: `+${points} pts crédités pour la livraison de ${sub.reference} (solde boutique : ${posted.account.balancePoints} pts, API serveur).`,
+          establishmentId,
+          createdAt: sub.updatedAt,
+        });
+      }
+    }
     await ensureDeliveryForSubOrder(client, order, sub, actor, status, previous);
 
     await savePayload(client, payload);

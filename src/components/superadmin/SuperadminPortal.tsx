@@ -36,6 +36,7 @@ import {
   computePlatformMarketplaceStats,
 } from '../../domain/marketplaceStats';
 import { describeCoupon, listPlatformCoupons } from '../../domain/marketplacePromotions';
+import { resolveLoyaltySettings } from '../../domain/marketplaceLoyalty';
 import { isSubOrderAvailabilityVerified } from '../../domain/marketplaceOrders';
 import {
   ElevatedCard,
@@ -113,6 +114,7 @@ export function SuperadminPortal({
   newAdminPath?: string | null;
   onConsumeNewAdminPath?: () => void;
 }) {
+  const loyaltySettings = resolveLoyaltySettings(db);
   const [section, setSection] = useState<AdminNavSection>('overview');
   const [availabilityCancelSubId, setAvailabilityCancelSubId] = useState<string | null>(null);
   const [platformCouponForm, setPlatformCouponForm] = useState({
@@ -2030,6 +2032,129 @@ export function SuperadminPortal({
                         className={`${INPUT_CLASS} font-mono`}
                       />
                     </div>
+                  </div>
+                  <div className="pt-3 border-t border-line space-y-3">
+                    <h3 className="font-bold text-sm">Programme de points boutique (fidélité)</h3>
+                    <label className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={loyaltySettings.enabled}
+                        onChange={(e) =>
+                          onUpdateDb({
+                            ...db,
+                            platformSettings: {
+                              ...db.platformSettings,
+                              loyalty: { ...loyaltySettings, enabled: e.target.checked },
+                            },
+                          })
+                        }
+                      />
+                      Programme activé (gain à la livraison + échange au panier)
+                    </label>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className={LABEL_CLASS}>Gain : 1 pt par tranche de (FCFA)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={10}
+                          value={loyaltySettings.earnUnitXof}
+                          disabled={!loyaltySettings.enabled}
+                          onChange={(e) =>
+                            onUpdateDb({
+                              ...db,
+                              platformSettings: {
+                                ...db.platformSettings,
+                                loyalty: {
+                                  ...loyaltySettings,
+                                  earnUnitXof: Math.max(1, Math.round(Number(e.target.value) || 0)),
+                                },
+                              },
+                            })
+                          }
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </div>
+                      <div>
+                        <label className={LABEL_CLASS}>Valeur d’1 point (FCFA)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={loyaltySettings.pointValueXof}
+                          disabled={!loyaltySettings.enabled}
+                          onChange={(e) =>
+                            onUpdateDb({
+                              ...db,
+                              platformSettings: {
+                                ...db.platformSettings,
+                                loyalty: {
+                                  ...loyaltySettings,
+                                  pointValueXof: Math.max(1, Math.round(Number(e.target.value) || 0)),
+                                },
+                              },
+                            })
+                          }
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </div>
+                      <div>
+                        <label className={LABEL_CLASS}>Minimum d’échange (pts)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={10}
+                          value={loyaltySettings.minRedeemPoints}
+                          disabled={!loyaltySettings.enabled}
+                          onChange={(e) =>
+                            onUpdateDb({
+                              ...db,
+                              platformSettings: {
+                                ...db.platformSettings,
+                                loyalty: {
+                                  ...loyaltySettings,
+                                  minRedeemPoints: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                                },
+                              },
+                            })
+                          }
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </div>
+                      <div>
+                        <label className={LABEL_CLASS}>Plafond d’échange (% du panier)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={loyaltySettings.maxRedeemPercentOfSubtotal}
+                          disabled={!loyaltySettings.enabled}
+                          onChange={(e) =>
+                            onUpdateDb({
+                              ...db,
+                              platformSettings: {
+                                ...db.platformSettings,
+                                loyalty: {
+                                  ...loyaltySettings,
+                                  maxRedeemPercentOfSubtotal: Math.min(
+                                    100,
+                                    Math.max(0, Math.round(Number(e.target.value) || 0))
+                                  ),
+                                },
+                              },
+                            })
+                          }
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      Exemple actuel : 1 pt par {loyaltySettings.earnUnitXof} FCFA livré, 1 pt ={' '}
+                      {loyaltySettings.pointValueXof} FCFA, échange dès {loyaltySettings.minRedeemPoints} pts
+                      (max {loyaltySettings.maxRedeemPercentOfSubtotal} % du panier). Points et codes promo ne se
+                      cumulent pas ; un retour accepté reprend les points gagnés.
+                    </p>
                   </div>
                   <p className="text-xs text-ink">
                     Devise principale : {db.platformSettings.defaultCurrency} · Fuseau : {db.platformSettings.timezone}

@@ -66,6 +66,15 @@ import {
   quoteCoupon,
   type CouponQuote,
 } from '../domain/marketplacePromotions';
+import {
+  computeEarnedPoints,
+  getLoyaltyAccount,
+  loyaltyCustomerKey,
+  postLoyaltyTransaction,
+  quoteLoyaltyRedemption,
+  resolveLoyaltySettings,
+  type LoyaltyQuote,
+} from '../domain/marketplaceLoyalty';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -643,6 +652,7 @@ export function createMarketplaceOrder(
     cartItems: { productId: string; qty: number }[];
     idempotencyKey: string;
     couponCode?: string;
+    loyaltyPointsToUse?: number;
   }
 ): { db: HairyCutDatabase; order: MarketplaceOrder } {
   if (db.idempotencyKeys.includes(input.idempotencyKey)) {
@@ -714,7 +724,11 @@ export function createMarketplaceOrder(
   // de chaque ligne remisée est réduite proportionnellement (même calcul
   // que le serveur) ; le compteur d'usage n'est incrémenté qu'à la création.
   let couponQuote: CouponQuote | null = null;
+  let loyaltyQuote: LoyaltyQuote | null = null;
   const requestedCouponCode = input.couponCode ? normalizeCouponCode(input.couponCode) : '';
+  if (requestedCouponCode && (input.loyaltyPointsToUse ?? 0) > 0) {
+    throw new Error('Le code promo et les points de fidélité ne se cumulent pas sur une même commande.');
+  }
   if (requestedCouponCode) {
     const result = quoteCoupon(
       db,
@@ -731,6 +745,39 @@ export function createMarketplaceOrder(
     couponQuote = result.quote;
     createdItems.forEach((entry, index) => {
       const discountXof = couponQuote!.allocations[index]?.discountXof ?? 0;
+      if (discountXof <= 0) return;
+      const amounts = discountLineAmounts({
+        lineTotalXof: entry.lineTotalXof,
+        platformCommissionXof: entry.platformCommissionXof,
+        discountXof,
+      });
+      entry.discountXof = discountXof;
+      entry.lineTotalXof = amounts.discountedLineTotalXof;
+      entry.platformCommissionXof = amounts.discountedCommissionXof;
+    });
+  }
+
+  if (!couponQuote && (input.loyaltyPointsToUse ?? 0) > 0) {
+    const identity = {
+      customerUserId: input.customerUserId,
+      customerPhone: input.customerPhone,
+      customerName: input.customerName,
+    };
+    const result = quoteLoyaltyRedemption(
+      db,
+      identity,
+      createdItems.map((entry) => ({
+        productId: entry.productId,
+        establishmentId: entry.establishmentId,
+        qty: entry.qty,
+        lineTotalXof: entry.lineTotalXof,
+      })),
+      input.loyaltyPointsToUse ?? 0
+    );
+    if (!result.ok) throw new Error(result.reason);
+    loyaltyQuote = result.quote;
+    createdItems.forEach((entry, index) => {
+      const discountXof = loyaltyQuote!.allocations[index]?.discountXof ?? 0;
       if (discountXof <= 0) return;
       const amounts = discountLineAmounts({
         lineTotalXof: entry.lineTotalXof,
@@ -786,7 +833,9 @@ export function createMarketplaceOrder(
     totalXof: subtotalXof + deliveryFeeXof,
     platformCommissionXof,
     couponCode: couponQuote ? couponQuote.coupon.code : undefined,
-    discountXof: couponQuote ? couponQuote.discountXof : undefined,
+    discountXof: couponQuote ? couponQuote.discountXof : loyaltyQuote?.discountXof,
+    loyaltyPointsUsed: loyaltyQuote ? loyaltyQuote.pointsUsed : undefined,
+    loyaltyDiscountXof: loyaltyQuote ? loyaltyQuote.discountXof : undefined,
     subOrders,
     idempotencyKey: input.idempotencyKey,
     createdAt: nowIso,
@@ -806,6 +855,30 @@ export function createMarketplaceOrder(
     ...db.notifications,
   ];
 
+  const loyaltyLedger = loyaltyQuote
+    ? postLoyaltyTransaction({
+        accounts: db.loyaltyAccounts ?? [],
+        transactions: db.loyaltyTransactions ?? [],
+        identity: {
+          customerUserId: input.customerUserId,
+          customerPhone: input.customerPhone,
+          customerName: input.customerName,
+        },
+        customerKey: loyaltyCustomerKey({
+          customerUserId: input.customerUserId,
+          customerPhone: input.customerPhone,
+          customerName: input.customerName,
+        }),
+        deltaPoints: -loyaltyQuote.pointsUsed,
+        type: 'redeem',
+        label: `Points échangés — commande ${orderRef}`,
+        orderId,
+        reference: orderRef,
+        id: generateId('loy'),
+        nowIso,
+      })
+    : null;
+
   const updatedDb = appendAudit(
     {
       ...db,
@@ -820,6 +893,8 @@ export function createMarketplaceOrder(
               : coupon
           )
         : db.marketplaceCoupons,
+      loyaltyAccounts: loyaltyLedger ? loyaltyLedger.accounts : db.loyaltyAccounts,
+      loyaltyTransactions: loyaltyLedger ? loyaltyLedger.transactions : db.loyaltyTransactions,
       idempotencyKeys: [...db.idempotencyKeys, input.idempotencyKey],
     },
     {
@@ -828,7 +903,7 @@ export function createMarketplaceOrder(
       action: 'MARKETPLACE_ORDER_CREATED',
       entityType: 'order',
       entityId: order.reference,
-      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme : ${platformCommissionXof} FCFA)${couponQuote ? ` — code promo ${couponQuote.coupon.code} : −${formatXof(couponQuote.discountXof)}.` : '.'}`,
+      details: `${subOrders.length} sous-commande(s) vendeur, total ${order.totalXof} FCFA (commission plateforme : ${platformCommissionXof} FCFA)${couponQuote ? ` — code promo ${couponQuote.coupon.code} : −${formatXof(couponQuote.discountXof)}.` : loyaltyQuote ? ` — points fidélité : −${formatXof(loyaltyQuote.discountXof)} (${loyaltyQuote.pointsUsed} pts).` : '.'}`,
     }
   );
 
@@ -1040,6 +1115,171 @@ function customerSubOrderNotification(
   };
 }
 
+
+/** Crédit des points boutique d'une sous-commande livrée (une seule fois). */
+function creditLoyaltyForDeliveredSub(
+  db: HairyCutDatabase,
+  orderId: string,
+  subOrderId: string,
+  actorName: string,
+  nowIso: string
+): HairyCutDatabase {
+  const order = db.orders.find((candidate) => candidate.id === orderId);
+  const sub = order?.subOrders.find((candidate) => candidate.id === subOrderId);
+  if (!order || !sub || sub.loyaltyCreditedAt) return db;
+  const points = computeEarnedPoints(sub.subtotalXof, resolveLoyaltySettings(db));
+  const creditedSub: VendorSubOrder = {
+    ...sub,
+    loyaltyCreditedAt: nowIso,
+    loyaltyPointsCredited: points,
+  };
+  let accounts = db.loyaltyAccounts ?? [];
+  let transactions = db.loyaltyTransactions ?? [];
+  let balanceAfter = 0;
+  if (points > 0) {
+    const identity = {
+      customerUserId: order.customerUserId,
+      customerPhone: order.customerPhone,
+      customerName: order.customerName,
+    };
+    const posted = postLoyaltyTransaction({
+      accounts,
+      transactions,
+      identity,
+      customerKey: loyaltyCustomerKey(identity),
+      deltaPoints: points,
+      type: 'earn',
+      label: `Points boutique — ${sub.reference}`,
+      orderId: order.id,
+      subOrderId: sub.id,
+      reference: sub.reference,
+      id: generateId('loy'),
+      nowIso,
+    });
+    accounts = posted.accounts;
+    transactions = posted.transactions;
+    balanceAfter = posted.account.balancePoints;
+  }
+  const withSub: HairyCutDatabase = {
+    ...db,
+    loyaltyAccounts: accounts,
+    loyaltyTransactions: transactions,
+    orders: db.orders.map((o) =>
+      o.id !== order.id
+        ? o
+        : { ...o, subOrders: o.subOrders.map((candidate) => (candidate.id === sub.id ? creditedSub : candidate)) }
+    ),
+  };
+  if (points <= 0) return withSub;
+  return appendAudit(
+    {
+      ...withSub,
+      notifications: [
+        {
+          id: generateId('notif'),
+          title: 'Points fidélité crédités',
+          message: `+${points} pts pour la commande ${order.reference} — solde boutique : ${balanceAfter} pts.`,
+          channel: 'in_app' as const,
+          status: 'unread' as const,
+          target: 'customer' as const,
+          userId: order.customerUserId,
+          establishmentId: sub.establishmentId,
+          createdAt: nowIso,
+        },
+        ...withSub.notifications,
+      ],
+    },
+    {
+      actorName,
+      actorRole: 'system',
+      action: 'LOYALTY_POINTS_EARNED',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      establishmentId: sub.establishmentId,
+      details: `+${points} pts crédités pour la livraison de ${sub.reference} (solde boutique : ${balanceAfter} pts).`,
+    }
+  );
+}
+
+/** Reprise des points gagnés et restitution des points échangés lors d'un retour accepté. */
+function reverseSubOrderLoyaltyOnReturn(
+  db: HairyCutDatabase,
+  order: MarketplaceOrder,
+  sub: VendorSubOrder,
+  returnReference: string,
+  actorName: string,
+  nowIso: string
+): HairyCutDatabase {
+  const identity = {
+    customerUserId: order.customerUserId,
+    customerPhone: order.customerPhone,
+    customerName: order.customerName,
+  };
+  const customerKey = loyaltyCustomerKey(identity);
+  let accounts = db.loyaltyAccounts ?? [];
+  let transactions = db.loyaltyTransactions ?? [];
+  const details: string[] = [];
+  const account = getLoyaltyAccount(db, customerKey);
+  if (!account) return db;
+
+  const clawbackPoints = Math.min(sub.loyaltyPointsCredited ?? 0, account.balancePoints);
+  if (clawbackPoints > 0) {
+    const posted = postLoyaltyTransaction({
+      accounts,
+      transactions,
+      identity,
+      customerKey,
+      deltaPoints: -clawbackPoints,
+      type: 'clawback',
+      label: `Reprise de points — retour ${returnReference}`,
+      orderId: order.id,
+      subOrderId: sub.id,
+      reference: returnReference,
+      id: generateId('loy'),
+      nowIso,
+    });
+    accounts = posted.accounts;
+    transactions = posted.transactions;
+    details.push(`reprise de ${clawbackPoints} pts`);
+  }
+  const redeemRefundPoints =
+    order.loyaltyPointsUsed && order.loyaltyDiscountXof
+      ? Math.round((order.loyaltyPointsUsed * (sub.discountXof ?? 0)) / order.loyaltyDiscountXof)
+      : 0;
+  if (redeemRefundPoints > 0) {
+    const posted = postLoyaltyTransaction({
+      accounts,
+      transactions,
+      identity,
+      customerKey,
+      deltaPoints: redeemRefundPoints,
+      type: 'adjustment',
+      label: `Points restitués — retour ${returnReference}`,
+      orderId: order.id,
+      subOrderId: sub.id,
+      reference: returnReference,
+      id: generateId('loy'),
+      nowIso,
+    });
+    accounts = posted.accounts;
+    transactions = posted.transactions;
+    details.push(`restitution de ${redeemRefundPoints} pts`);
+  }
+  if (details.length === 0) return db;
+  return appendAudit(
+    { ...db, loyaltyAccounts: accounts, loyaltyTransactions: transactions },
+    {
+      actorName,
+      actorRole: 'vendor',
+      action: 'LOYALTY_POINTS_REVERSED',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      establishmentId: sub.establishmentId,
+      details: `Retour ${returnReference} : ${details.join(', ')}.`,
+    }
+  );
+}
+
 export function updateVendorSubOrderStatus(
   db: HairyCutDatabase,
   orderId: string,
@@ -1079,7 +1319,7 @@ export function updateVendorSubOrderStatus(
           availabilityNote: 'Confirmée par le salon vendeur.',
         }
       : {};
-  return appendAudit(
+  const updatedDb = appendAudit(
     {
       ...db,
       ...(restored ?? {}),
@@ -1105,6 +1345,9 @@ export function updateVendorSubOrderStatus(
       establishmentId,
     }
   );
+  return status === 'delivered'
+    ? creditLoyaltyForDeliveredSub(updatedDb, orderId, sub.id, actorName, nowIso)
+    : updatedDb;
 }
 
 
@@ -1473,7 +1716,10 @@ export function decideSubOrderReturn(
       establishmentId: sub.establishmentId,
     }
   );
-  return { db: nextDb, returnRequest: updatedRequest };
+  const finalDb = approved
+    ? reverseSubOrderLoyaltyOnReturn(nextDb, order, sub, request.reference, input.actorName, nowIso)
+    : nextDb;
+  return { db: finalDb, returnRequest: updatedRequest };
 }
 
 export function isSubOrderPaid(db: HairyCutDatabase, subOrderId: string): boolean {
@@ -2564,7 +2810,7 @@ export function webmasterUpdateOrderStatus(
       base = { ...base, ...restored };
     }
   }
-  return appendAudit(
+  const updatedDb = appendAudit(
     {
       ...base,
       orders: base.orders.map((o) =>
@@ -2586,8 +2832,14 @@ export function webmasterUpdateOrderStatus(
       details: `Statut livraison/encaissement webmaster : ${status}.`,
     }
   );
+  if (status !== 'delivered') return updatedDb;
+  let nextDb = updatedDb;
+  for (const sub of order.subOrders) {
+    if (sub.status === 'cancelled' || sub.status === 'refunded' || sub.status === 'delivered') continue;
+    nextDb = creditLoyaltyForDeliveredSub(nextDb, orderId, sub.id, actorName, nowIso);
+  }
+  return nextDb;
 }
-
 export function updateProductItem(
   db: HairyCutDatabase,
   productId: string,
