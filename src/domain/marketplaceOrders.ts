@@ -14,6 +14,7 @@ export const ORDER_STATUS_LABELS_FR: Record<OrderStatus, string> = {
   ready: 'Prête',
   shipped: 'Expédiée',
   delivered: 'Livrée',
+  return_requested: 'Retour demandé',
   cancelled: 'Annulée',
   refunded: 'Remboursée',
 };
@@ -44,7 +45,8 @@ export const SUBORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   preparing: ['ready', 'shipped', 'cancelled'],
   ready: ['shipped', 'delivered', 'cancelled'],
   shipped: ['delivered'],
-  delivered: [],
+  delivered: ['return_requested', 'refunded'],
+  return_requested: ['refunded', 'delivered'],
   cancelled: [],
   refunded: [],
 };

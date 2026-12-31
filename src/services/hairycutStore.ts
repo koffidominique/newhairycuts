@@ -20,6 +20,7 @@ import type {
   TaskCompletion,
   TaskRecurrence,
   MarketplaceOrder,
+  MarketplaceReturnRequest,
   OrderStatus,
   PaymentEntry,
   PaymentMethod,
@@ -38,7 +39,7 @@ import type {
   TicketRecord,
   VendorSubOrder,
 } from '../types/domain';
-import { addMinutesToTime, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
+import { addMinutesToTime, formatXof, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
 import { PERMISSION_LABELS } from '../config/permissions';
 import {
   canCustomerCancelSubOrder,
@@ -53,6 +54,7 @@ import {
   reviewCustomerKey,
   type ReviewCustomerIdentity,
 } from '../domain/productReviews';
+import { canRequestSubOrderReturn, hasPendingReturn } from '../domain/marketplaceReturns';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -780,7 +782,8 @@ function restoreCancelledSubOrderStock(
   db: HairyCutDatabase,
   sub: VendorSubOrder,
   actorName: string,
-  nowIso: string
+  nowIso: string,
+  movementReason?: string
 ): Pick<HairyCutDatabase, 'products' | 'inventoryMovements'> {
   const products = db.products.map((prod) => ({ ...prod }));
   const movements = [...db.inventoryMovements];
@@ -797,7 +800,7 @@ function restoreCancelledSubOrderStock(
       type: 'return',
       deltaQty: item.qty,
       resultingQty,
-      reason: `Annulation sous-commande ${sub.reference} (stock restitué)`,
+      reason: movementReason ?? `Annulation sous-commande ${sub.reference} (stock restitué)`,
       referenceId: sub.parentOrderId,
       operatorName: actorName,
       createdAt: nowIso,
@@ -939,6 +942,201 @@ export function cancelSubOrderByCustomer(
       establishmentId: sub.establishmentId,
     }
   );
+}
+
+/**
+ * Demande de retour d'une sous-commande livrée par le client : la
+ * sous-commande passe en « return_requested » et le salon vendeur est
+ * notifié. Une seule demande en cours par sous-commande.
+ */
+export function requestSubOrderReturn(
+  db: HairyCutDatabase,
+  input: {
+    orderId: string;
+    subOrderId: string;
+    reason?: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerUserId?: string;
+  }
+): { db: HairyCutDatabase; returnRequest: MarketplaceReturnRequest } {
+  const order = db.orders.find((o) => o.id === input.orderId);
+  const sub = order?.subOrders.find((candidate) => candidate.id === input.subOrderId);
+  if (!order || !sub) throw new Error('Sous-commande introuvable.');
+  if (
+    !orderMatchesCustomer(order, {
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      customerUserId: input.customerUserId,
+    })
+  ) {
+    throw new Error('Cette sous-commande n’appartient pas à ce client.');
+  }
+  if (hasPendingReturn(db, sub.id)) {
+    throw new Error('Une demande de retour est déjà en cours pour cette sous-commande.');
+  }
+  if (!canRequestSubOrderReturn(sub.status)) {
+    throw new Error(
+      `Seules les sous-commandes livrées peuvent faire l’objet d’un retour (statut : ${ORDER_STATUS_LABELS_FR[sub.status]}).`
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const reason = (input.reason ?? '').trim().slice(0, 300) || 'Retour client';
+  const actorName = input.customerName?.trim() || order.customerName;
+  const returnRequest: MarketplaceReturnRequest = {
+    id: generateId('ret'),
+    reference: generateRef('RET'),
+    orderId: order.id,
+    subOrderId: sub.id,
+    subOrderReference: sub.reference,
+    establishmentId: sub.establishmentId,
+    establishmentName: sub.establishmentName,
+    customerName: actorName,
+    reason,
+    status: 'pending',
+    restocked: false,
+    createdAt: nowIso,
+  };
+  const nextDb = appendAudit(
+    {
+      ...db,
+      marketplaceReturns: [returnRequest, ...(db.marketplaceReturns ?? [])],
+      notifications: [
+        {
+          id: generateId('notif'),
+          title: 'Demande de retour',
+          message: `Retour ${returnRequest.reference} sur ${sub.reference} (${sub.establishmentName}) : ${reason}`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'salon',
+          establishmentId: sub.establishmentId,
+          senderName: actorName,
+          createdAt: nowIso,
+        },
+        ...db.notifications,
+      ],
+      orders: db.orders.map((o) =>
+        o.id !== order.id
+          ? o
+          : {
+              ...o,
+              subOrders: o.subOrders.map((candidate) =>
+                candidate.id === sub.id
+                  ? { ...candidate, status: 'return_requested' as OrderStatus, updatedAt: nowIso }
+                  : candidate
+              ),
+            }
+      ),
+    },
+    {
+      actorName,
+      actorRole: 'customer',
+      action: 'RETURN_REQUESTED',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      details: `Demande de retour ${returnRequest.reference} : ${reason}`,
+      establishmentId: sub.establishmentId,
+    }
+  );
+  return { db: nextDb, returnRequest };
+}
+
+/**
+ * Décision du salon vendeur sur une demande de retour en attente.
+ * Accepté : sous-commande « refunded » et restitution du stock sauf si
+ * `restock: false`. Refusé : la sous-commande revient à « delivered ».
+ */
+export function decideSubOrderReturn(
+  db: HairyCutDatabase,
+  input: {
+    returnId: string;
+    establishmentId: string;
+    actorName: string;
+    decision: 'approved' | 'rejected';
+    restock?: boolean;
+    note?: string;
+  }
+): { db: HairyCutDatabase; returnRequest: MarketplaceReturnRequest } {
+  const request = (db.marketplaceReturns ?? []).find((candidate) => candidate.id === input.returnId);
+  if (!request) throw new Error('Demande de retour introuvable.');
+  if (request.establishmentId !== input.establishmentId) {
+    throw new Error('Action interdite : ce retour ne concerne pas votre salon.');
+  }
+  if (request.status !== 'pending') {
+    throw new Error('Cette demande de retour a déjà été traitée.');
+  }
+  const order = db.orders.find((o) => o.id === request.orderId);
+  const sub = order?.subOrders.find((candidate) => candidate.id === request.subOrderId);
+  if (!order || !sub) throw new Error('Sous-commande introuvable.');
+
+  const nowIso = new Date().toISOString();
+  const approved = input.decision === 'approved';
+  const restocked = approved && input.restock !== false;
+  const restored = restocked
+    ? restoreCancelledSubOrderStock(
+        db,
+        sub,
+        input.actorName,
+        nowIso,
+        `Retour ${request.reference} accepté par le salon (stock restitué)`
+      )
+    : null;
+  const updatedRequest: MarketplaceReturnRequest = {
+    ...request,
+    status: approved ? 'approved' : 'rejected',
+    restocked,
+    decisionNote: (input.note ?? '').trim().slice(0, 300) || undefined,
+    decidedAt: nowIso,
+  };
+  const nextStatus: OrderStatus = approved ? 'refunded' : 'delivered';
+  const nextDb = appendAudit(
+    {
+      ...db,
+      ...(restored ?? {}),
+      marketplaceReturns: (db.marketplaceReturns ?? []).map((candidate) =>
+        candidate.id === request.id ? updatedRequest : candidate
+      ),
+      notifications: [
+        {
+          id: generateId('notif'),
+          title: approved ? 'Retour accepté' : 'Retour refusé',
+          message: approved
+            ? `Votre retour ${request.reference} (${sub.establishmentName}) est accepté : remboursement de ${formatXof(sub.subtotalXof)}${restocked ? ', articles restitués en stock' : ''}.`
+            : `Votre retour ${request.reference} (${sub.establishmentName}) a été refusé par le salon.`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'customer',
+          userId: order.customerUserId,
+          establishmentId: sub.establishmentId,
+          senderName: input.actorName,
+          createdAt: nowIso,
+        },
+        ...db.notifications,
+      ],
+      orders: db.orders.map((o) =>
+        o.id !== order.id
+          ? o
+          : {
+              ...o,
+              subOrders: o.subOrders.map((candidate) =>
+                candidate.id === sub.id ? { ...candidate, status: nextStatus, updatedAt: nowIso } : candidate
+              ),
+            }
+      ),
+    },
+    {
+      actorName: input.actorName,
+      actorRole: 'vendor',
+      action: approved ? 'RETURN_APPROVED' : 'RETURN_REJECTED',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      details: approved
+        ? `Retour ${request.reference} accepté${restocked ? ' avec restitution du stock' : ''} — sous-commande remboursée.`
+        : `Retour ${request.reference} refusé — sous-commande restaurée « Livrée ».`,
+      establishmentId: sub.establishmentId,
+    }
+  );
+  return { db: nextDb, returnRequest: updatedRequest };
 }
 
 export function isSubOrderPaid(db: HairyCutDatabase, subOrderId: string): boolean {

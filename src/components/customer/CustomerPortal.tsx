@@ -28,6 +28,7 @@ import { InternalChat } from '../shared/InternalChat';
 import {
   addProductReview,
   cancelSubOrderByCustomer,
+  requestSubOrderReturn,
   computeMarketplacePrice,
   getEffectiveCustomerPreferences,
   toggleFavoriteProduct,
@@ -48,6 +49,11 @@ import {
   reviewCustomerKey,
   REVIEWABLE_SUBORDER_STATUSES,
 } from '../../domain/productReviews';
+import {
+  canRequestSubOrderReturn,
+  getSubOrderReturn,
+  RETURN_REQUEST_STATUS_LABELS_FR,
+} from '../../domain/marketplaceReturns';
 
 interface CustomerPortalProps {
   db: HairyCutDatabase;
@@ -73,6 +79,7 @@ const ORDER_STATUS_FR: Record<string, string> = {
   ready: 'Prête',
   shipped: 'Expédiée',
   delivered: 'Livrée',
+  return_requested: 'Retour demandé',
   cancelled: 'Annulée',
   refunded: 'Remboursée',
 };
@@ -107,6 +114,8 @@ export function CustomerPortal({
   const [reviewProductId, setReviewProductId] = useState<string | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [returnSubId, setReturnSubId] = useState<string | null>(null);
+  const [returnReason, setReturnReason] = useState('');
   const [section, setSection] = useState<'bookings' | 'orders' | 'favorites' | 'loyalty' | 'messages' | 'profile'>('bookings');
 
   const [fullName, setFullName] = useState(prefs.fullName);
@@ -178,6 +187,28 @@ export function CustomerPortal({
       onNotify('Merci ! Votre avis a été publié.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Impossible de publier l’avis.', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  function handleRequestReturn(orderId: string, subOrderId: string) {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      const result = requestSubOrderReturn(db, {
+        orderId,
+        subOrderId,
+        reason: returnReason,
+        customerName: prefs.fullName,
+        customerPhone: prefs.phone,
+      });
+      onUpdateDb(result.db);
+      setReturnSubId(null);
+      setReturnReason('');
+      onNotify('Demande de retour envoyée au salon.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
     } finally {
       setOrderBusy(false);
     }
@@ -340,7 +371,9 @@ export function CustomerPortal({
                       </div>
                     </div>
                     <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {ord.subOrders.map((sub) => (
+                      {ord.subOrders.map((sub) => {
+                        const subReturn = getSubOrderReturn(db, sub.id);
+                        return (
                         <div
                           key={sub.id}
                           className="p-4 rounded-xl bg-surface border border-line"
@@ -447,10 +480,16 @@ export function CustomerPortal({
                               </div>
                             </div>
                           ) : (
-                            <p className="mt-3 text-xs font-semibold text-danger">
+                            <p
+                              className={`mt-3 text-xs font-semibold ${
+                                sub.status === 'return_requested' ? 'text-warning' : 'text-danger'
+                              }`}
+                            >
                               {sub.status === 'cancelled'
                                 ? 'Annulée — stock restitué au salon'
-                                : ORDER_STATUS_FR[sub.status]}
+                                : sub.status === 'return_requested'
+                                  ? 'Retour demandé — en attente de la décision du salon'
+                                  : ORDER_STATUS_FR[sub.status]}
                             </p>
                           )}
 
@@ -484,8 +523,49 @@ export function CustomerPortal({
                                 Annuler cette sous-commande
                               </button>
                             ))}
+
+                          {subReturn && (
+                            <p className="mt-3 text-xs font-medium">
+                              Retour {subReturn.reference} : {RETURN_REQUEST_STATUS_LABELS_FR[subReturn.status]}
+                              {subReturn.status === 'pending' ? ' — en attente de la décision du salon' : ''}
+                            </p>
+                          )}
+
+                          {canRequestSubOrderReturn(sub.status) && subReturn?.status !== 'pending' &&
+                            (returnSubId === sub.id ? (
+                              <div className="mt-3 space-y-2">
+                                <input
+                                  className={INPUT_CLASS}
+                                  value={returnReason}
+                                  maxLength={300}
+                                  onChange={(e) => setReturnReason(e.target.value)}
+                                  placeholder="Motif du retour (ex. produit endommagé, taille inadaptée…)"
+                                  aria-label="Motif du retour"
+                                />
+                                <div className="flex gap-2">
+                                  <MotionButton size="sm" disabled={orderBusy} onClick={() => handleRequestReturn(ord.id, sub.id)}>
+                                    Envoyer la demande
+                                  </MotionButton>
+                                  <MotionButton size="sm" variant="secondary" disabled={orderBusy} onClick={() => setReturnSubId(null)}>
+                                    Annuler
+                                  </MotionButton>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReturnSubId(sub.id);
+                                  setReturnReason('');
+                                }}
+                                className="mt-3 text-xs font-medium text-primary hover:underline underline-offset-4 cursor-pointer"
+                              >
+                                Demander un retour
+                              </button>
+                            ))}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </ElevatedCard>
                 ))
