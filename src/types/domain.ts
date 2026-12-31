@@ -86,6 +86,7 @@ export type OrderStatus =
   | 'ready'
   | 'shipped'
   | 'delivered'
+  | 'return_requested'
   | 'cancelled'
   | 'refunded';
 
@@ -402,6 +403,25 @@ export interface ProductReview {
   rating: number; // 1..5
   comment: string;
   createdAt: string;
+}
+
+/** Demande de retour d'une sous-commande livrée, décidée par le salon vendeur. */
+export interface MarketplaceReturnRequest {
+  id: string;
+  reference: string;
+  orderId: string;
+  subOrderId: string;
+  subOrderReference: string;
+  establishmentId: string;
+  establishmentName: string;
+  customerName: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  /** Vrai si les articles ont été restitués en stock à l'acceptation. */
+  restocked: boolean;
+  decisionNote?: string;
+  createdAt: string;
+  decidedAt?: string;
 }
 
 export interface MarketplaceOrder {
@@ -749,6 +769,8 @@ export interface HairyCutDatabase {
   establishmentBoosts?: EstablishmentBoost[];
   /** Avis produits marketplace (optionnel : états persistés antérieurs sans avis). */
   productReviews?: ProductReview[];
+  /** Demandes de retour marketplace (optionnel : états persistés antérieurs). */
+  marketplaceReturns?: MarketplaceReturnRequest[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
   cms?: SiteCmsContent;
   customerPreferences?: CustomerPreferences;

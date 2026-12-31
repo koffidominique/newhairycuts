@@ -91,6 +91,7 @@ import {
   isSubOrderPaid,
   listLocalSettlements,
   recordSubOrderPaymentLocal,
+  decideSubOrderReturn,
   updateVendorSubOrderStatus,
   verifyOperatorPin,
   countPendingTaskOccurrences,
@@ -132,6 +133,7 @@ import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatal
 import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
 import { buildDailyRevenueSeries, computeForecast } from '../../domain/forecast';
 import { canTransitionSubOrder } from '../../domain/marketplaceOrders';
+import { listEstablishmentReturns } from '../../domain/marketplaceReturns';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -213,6 +215,7 @@ const SUBORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   ready: 'Prête',
   shipped: 'Expédiée',
   delivered: 'Livrée',
+  return_requested: 'Retour demandé',
   cancelled: 'Annulée',
   refunded: 'Remboursée',
 };
@@ -224,6 +227,7 @@ const SUBORDER_STATUS_TEXT: Record<OrderStatus, string> = {
   ready: 'text-success',
   shipped: 'text-accent',
   delivered: 'text-success',
+  return_requested: 'text-warning',
   cancelled: 'text-danger',
   refunded: 'text-muted',
 };
@@ -253,6 +257,7 @@ export function SalonDashboard({
   const [activeOperatorId, setActiveOperatorId] = useState<string>(initialOperatorId ?? 'stf_1');
   const [orderBusy, setOrderBusy] = useState(false);
   const [cancelSubTargetId, setCancelSubTargetId] = useState<string | null>(null);
+  const [returnRestockById, setReturnRestockById] = useState<Record<string, boolean>>({});
   // Re-render quand la classe .dark bascule sur <html> : les couleurs Recharts
   // lues via themeVar() suivent alors le thème actif (tokens --hc-chart-*).
   const [, setThemeTick] = useState(0);
@@ -626,6 +631,11 @@ export function SalonDashboard({
     );
   }, [db.orders, establishment.id]);
 
+  const pendingReturns = useMemo(
+    () => listEstablishmentReturns(db, establishment.id, 'pending'),
+    [db, establishment.id]
+  );
+
   const pendingSettlement = useMemo(
     () => collectPendingSettlementLocal(db, establishment.id),
     [db, establishment.id]
@@ -806,6 +816,33 @@ export function SalonDashboard({
       }
       onUpdateDb(updateVendorSubOrderStatus(db, orderId, subId, establishment.id, status, activeOperator.fullName));
       onNotify(`Sous-commande passée à : ${status}`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  // Décision de retour : mutation locale synchronisée via l'état (comme
+  // l'annulation client et les avis), le client est notifié par le store.
+  function handleDecideReturn(returnId: string, decision: 'approved' | 'rejected') {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      const result = decideSubOrderReturn(db, {
+        returnId,
+        establishmentId: establishment.id,
+        actorName: activeOperator.fullName,
+        decision,
+        restock: decision === 'approved' ? returnRestockById[returnId] ?? true : false,
+      });
+      onUpdateDb(result.db);
+      onNotify(
+        decision === 'approved'
+          ? 'Retour accepté — client notifié, sous-commande remboursée.'
+          : 'Retour refusé — client notifié.',
+        'success'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
     } finally {
@@ -1965,6 +2002,50 @@ export function SalonDashboard({
                     <p className="text-xs text-ink">Aucun règlement généré pour le moment.</p>
                   )}
                 </ElevatedCard>
+
+                {pendingReturns.length > 0 && (
+                  <div className="space-y-3">
+                    <h3 className="text-base font-bold">Retours clients à traiter ({pendingReturns.length})</h3>
+                    {pendingReturns.map((ret) => {
+                      const retOrder = db.orders.find((o) => o.id === ret.orderId);
+                      const retSub = retOrder?.subOrders.find((candidate) => candidate.id === ret.subOrderId);
+                      return (
+                        <ElevatedCard key={ret.id} interactive={false} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div>
+                            <p className="text-xs text-ink">
+                              {ret.reference} · {ret.subOrderReference} · Client : {ret.customerName}
+                            </p>
+                            <p className="mt-1 text-sm font-semibold">
+                              {retSub ? retSub.items.map((i) => `${i.qty}× ${i.productName}`).join(', ') : ''}
+                            </p>
+                            <p className="mt-1 text-xs text-muted">
+                              Motif : {ret.reason} · demandée le {formatDateTimeFr(ret.createdAt)}
+                            </p>
+                            <label className="mt-2 flex items-center gap-2 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={returnRestockById[ret.id] ?? true}
+                                onChange={(e) =>
+                                  setReturnRestockById((prev) => ({ ...prev, [ret.id]: e.target.checked }))
+                                }
+                                className="w-4 h-4 accent-current"
+                              />
+                              Restituer le stock après retour
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <MotionButton size="sm" variant="accent" disabled={orderBusy} onClick={() => handleDecideReturn(ret.id, 'approved')}>
+                              Accepter le retour
+                            </MotionButton>
+                            <MotionButton size="sm" variant="danger" disabled={orderBusy} onClick={() => handleDecideReturn(ret.id, 'rejected')}>
+                              Refuser
+                            </MotionButton>
+                          </div>
+                        </ElevatedCard>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   <h3 className="text-base font-bold">Commandes marketplace à préparer ({vendorSubOrders.length})</h3>
