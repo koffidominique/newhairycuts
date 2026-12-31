@@ -380,6 +380,7 @@ export interface CreateMarketplaceOrderViaApiInput {
   customerPhone?: string;
   idempotencyKey?: string;
   couponCode?: string;
+  loyaltyPointsToUse?: number;
 }
 
 export async function createMarketplaceOrderViaApi(

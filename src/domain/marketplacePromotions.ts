@@ -78,6 +78,43 @@ export function discountLineAmounts(input: {
   return { discountedLineTotalXof, discountedCommissionXof };
 }
 
+/**
+ * Répartit une remise au prorata des lignes éligibles : planchers puis
+ * reste distribué aux plus grandes capacités restantes (somme exacte).
+ * Retourne une remise par ligne, alignée sur l'entrée.
+ */
+export function allocateDiscountProRata(
+  lineTotalsXof: number[],
+  eligible: boolean[],
+  discountXof: number
+): number[] {
+  const allocations = lineTotalsXof.map(() => 0);
+  const eligibleTotal = lineTotalsXof.reduce(
+    (sum, total, index) => sum + (eligible[index] ? total : 0),
+    0
+  );
+  if (discountXof <= 0 || eligibleTotal <= 0) return allocations;
+  let allocated = 0;
+  lineTotalsXof.forEach((total, index) => {
+    if (!eligible[index]) return;
+    allocations[index] = Math.floor((discountXof * total) / eligibleTotal);
+    allocated += allocations[index];
+  });
+  let remainder = discountXof - allocated;
+  if (remainder > 0) {
+    const candidates = lineTotalsXof
+      .map((total, index) => ({ index, capacity: total - allocations[index] }))
+      .filter((entry) => eligible[entry.index] && entry.capacity > 0)
+      .sort((a, b) => b.capacity - a.capacity);
+    for (const candidate of candidates) {
+      if (remainder <= 0) break;
+      allocations[candidate.index] += 1;
+      remainder -= 1;
+    }
+  }
+  return allocations;
+}
+
 function couponUsabilityReason(
   coupon: MarketplaceCoupon,
   eligibleSubtotalXof: number,
@@ -126,35 +163,16 @@ export function quoteCoupon(
   if (coupon.maxDiscountXof !== undefined) discountXof = Math.min(discountXof, coupon.maxDiscountXof);
   discountXof = Math.max(0, Math.min(discountXof, eligibleSubtotalXof));
 
-  // Allocation prorata : planchers puis reste distribué aux lignes ayant
-  // la plus grande capacité restante (somme exacte garantie).
-  const allocations: CouponAllocation[] = lines.map((line) => ({
+  const allocatedAmounts = allocateDiscountProRata(
+    lines.map((line) => line.lineTotalXof),
+    lines.map(isEligible),
+    discountXof
+  );
+  const allocations: CouponAllocation[] = lines.map((line, index) => ({
     productId: line.productId,
     establishmentId: line.establishmentId,
-    discountXof: 0,
+    discountXof: allocatedAmounts[index] ?? 0,
   }));
-  if (discountXof > 0 && eligibleSubtotalXof > 0) {
-    let allocated = 0;
-    lines.forEach((line, index) => {
-      if (!isEligible(line)) return;
-      allocations[index].discountXof = Math.floor(
-        (discountXof * line.lineTotalXof) / eligibleSubtotalXof
-      );
-      allocated += allocations[index].discountXof;
-    });
-    let remainder = discountXof - allocated;
-    if (remainder > 0) {
-      const candidates = lines
-        .map((line, index) => ({ index, capacity: line.lineTotalXof - allocations[index].discountXof }))
-        .filter((entry) => isEligible(lines[entry.index]) && entry.capacity > 0)
-        .sort((a, b) => b.capacity - a.capacity);
-      for (const candidate of candidates) {
-        if (remainder <= 0) break;
-        allocations[candidate.index].discountXof += 1;
-        remainder -= 1;
-      }
-    }
-  }
 
   const byEstablishmentId: Record<string, number> = {};
   for (const allocation of allocations) {

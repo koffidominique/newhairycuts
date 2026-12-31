@@ -1223,6 +1223,8 @@ export function createSeedDatabase(): HairyCutDatabase {
             status: 'delivered',
             fulfillmentMode: 'seller_delivery',
             updatedAt: iso(18, 15, 20),
+            loyaltyCreditedAt: iso(18, 15, 20),
+            loyaltyPointsCredited: 125,
           },
         ],
         createdAt: iso(20, 10, 5),
@@ -1373,6 +1375,8 @@ export function createSeedDatabase(): HairyCutDatabase {
             status: 'delivered',
             fulfillmentMode: 'seller_delivery',
             updatedAt: iso(2, 16, 0),
+            loyaltyCreditedAt: iso(2, 16, 0),
+            loyaltyPointsCredited: 190,
           },
         ],
         createdAt: iso(6, 11, 20),
@@ -1847,6 +1851,56 @@ export function createSeedDatabase(): HairyCutDatabase {
 
     establishmentBoosts: [],
 
+    loyaltyAccounts: [
+      {
+        customerKey: 'tel:0779441205',
+        customerName: 'Jean-Marc Bamba',
+        customerPhone: '+225 07 79 44 12 05',
+        balancePoints: 125,
+        lifetimeEarnedPoints: 125,
+        lifetimeRedeemedPoints: 0,
+        updatedAt: iso(18, 15, 20),
+      },
+      {
+        customerKey: 'tel:0708214367',
+        customerName: 'Siaka Touré',
+        customerPhone: '+225 07 08 21 43 67',
+        balancePoints: 190,
+        lifetimeEarnedPoints: 190,
+        lifetimeRedeemedPoints: 0,
+        updatedAt: iso(2, 16, 0),
+      },
+    ],
+
+    loyaltyTransactions: [
+      {
+        id: 'loy_seed_2',
+        customerKey: 'tel:0708214367',
+        customerName: 'Siaka Touré',
+        type: 'earn',
+        points: 190,
+        balanceAfter: 190,
+        label: 'Points boutique — CMD-9018-B',
+        orderId: 'ord_2',
+        subOrderId: 'sub_4',
+        reference: 'CMD-9018-B',
+        createdAt: iso(2, 16, 0),
+      },
+      {
+        id: 'loy_seed_1',
+        customerKey: 'tel:0779441205',
+        customerName: 'Jean-Marc Bamba',
+        type: 'earn',
+        points: 125,
+        balanceAfter: 125,
+        label: 'Points boutique — CMD-9007-A',
+        orderId: 'ord_0',
+        subOrderId: 'sub_0',
+        reference: 'CMD-9007-A',
+        createdAt: iso(18, 15, 20),
+      },
+    ],
+
     platformSettings: {
       platformName: 'HairyCut',
       supportPhone: '+225 27 22 00 10 20',
@@ -1856,6 +1910,13 @@ export function createSeedDatabase(): HairyCutDatabase {
       marketplaceCommissionRate: 40,
       deliveryFeeXof: 1500,
       maintenanceMode: false,
+      loyalty: {
+        enabled: true,
+        earnUnitXof: 100,
+        pointValueXof: 10,
+        minRedeemPoints: 50,
+        maxRedeemPercentOfSubtotal: 50,
+      },
     },
 
     idempotencyKeys: [],

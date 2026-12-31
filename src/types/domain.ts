@@ -390,6 +390,9 @@ export interface VendorSubOrder {
   vendorNetXof: number;
   /** Remise code promo de cette sous-commande (déjà déduite du sous-total). */
   discountXof?: number;
+  /** Points fidélité crédités à la livraison de cette sous-commande. */
+  loyaltyCreditedAt?: string;
+  loyaltyPointsCredited?: number;
   status: OrderStatus;
   fulfillmentMode: 'pickup' | 'seller_delivery';
   updatedAt: string;
@@ -480,6 +483,9 @@ export interface MarketplaceOrder {
   couponCode?: string;
   /** Remise totale du code promo (déjà déduite du sous-total). */
   discountXof?: number;
+  /** Points fidélité échangés pour cette commande, le cas échéant. */
+  loyaltyPointsUsed?: number;
+  loyaltyDiscountXof?: number;
   subOrders: VendorSubOrder[];
   idempotencyKey?: string;
   createdAt: string;
@@ -627,6 +633,46 @@ export interface PlatformSettings {
   maintenanceMode: boolean;
   /** Annonce du SuperAdmin affichée en bannière dans les salons (optionnelle). */
   announcement?: PlatformAnnouncement;
+  /** Programme de fidélité boutique (optionnel : défauts du domaine si absent). */
+  loyalty?: LoyaltySettings;
+}
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  /** 1 point gagné par tranche de ce montant (XOF). */
+  earnUnitXof: number;
+  /** Valeur d'un point en XOF lors de l'échange. */
+  pointValueXof: number;
+  /** Nombre minimum de points pour échanger. */
+  minRedeemPoints: number;
+  /** Plafond d'échange en % du sous-total du panier. */
+  maxRedeemPercentOfSubtotal: number;
+}
+
+/** Compte de points boutique d'un client (clé téléphone normalisé). */
+export interface LoyaltyAccount {
+  customerKey: string;
+  customerName: string;
+  customerPhone: string;
+  balancePoints: number;
+  lifetimeEarnedPoints: number;
+  lifetimeRedeemedPoints: number;
+  updatedAt: string;
+}
+
+export interface LoyaltyTransaction {
+  id: string;
+  customerKey: string;
+  customerName: string;
+  type: 'earn' | 'redeem' | 'clawback' | 'adjustment';
+  /** Signé : positif = crédit, négatif = débit. */
+  points: number;
+  balanceAfter: number;
+  label: string;
+  orderId?: string;
+  subOrderId?: string;
+  reference?: string;
+  createdAt: string;
 }
 
 export interface CmsFeatureCard {
@@ -814,6 +860,9 @@ export interface HairyCutDatabase {
   /** Demandes de retour marketplace (optionnel : états persistés antérieurs). */
   marketplaceReturns?: MarketplaceReturnRequest[];
   marketplaceCoupons?: MarketplaceCoupon[];
+  /** Comptes et grand livre du programme de fidélité boutique (optionnels). */
+  loyaltyAccounts?: LoyaltyAccount[];
+  loyaltyTransactions?: LoyaltyTransaction[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
   cms?: SiteCmsContent;
   customerPreferences?: CustomerPreferences;
