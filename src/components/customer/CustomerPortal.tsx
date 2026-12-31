@@ -384,10 +384,6 @@ export function CustomerPortal({
                               {ORDER_STATUS_FR[sub.status]}
                             </span>
                           </div>
-                          <p className="mt-1 text-sm font-semibold flex items-center gap-1.5">
-                            <Package className="w-3.5 h-3.5" />
-                            {sub.establishmentName}
-                          </p>
                           {(sub.discountXof ?? 0) > 0 && (
                             <p className="mt-1 text-xs font-medium text-success">
                               Remise code {ord.couponCode ?? ''} : −{formatXof(sub.discountXof ?? 0)}
