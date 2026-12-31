@@ -2010,7 +2010,21 @@ export async function updateSubOrderStatus(
     if (!(SUBORDER_TRANSITIONS[sub.status] ?? []).includes(status)) {
       return fail('INVALID_TRANSITION', `Transition interdite pour la sous-commande : ${sub.status} → ${status}.`);
     }
+    // Dropshipping : préparation bloquée sans disponibilité vérifiée
+    // (webmaster ou confirmation du salon) — parité avec le store client.
+    if (status === 'preparing' && sub.availabilityOutcome !== 'available') {
+      return fail(
+        'INVALID_TRANSITION',
+        'Disponibilité non vérifiée : la boutique doit d’abord être contactée pour confirmer le stock avant la préparation.'
+      );
+    }
     const previous = sub.status;
+    if (status === 'confirmed' && sub.availabilityOutcome !== 'available') {
+      sub.availabilityOutcome = 'available';
+      sub.availabilityCheckedAt = new Date().toISOString();
+      sub.availabilityCheckedBy = actor.fullName;
+      sub.availabilityNote = 'Confirmée par le salon vendeur.';
+    }
     sub.status = status;
     sub.updatedAt = new Date().toISOString();
     payload.orders = orders;
@@ -2052,7 +2066,7 @@ export async function updateSubOrderStatus(
     notifications.unshift({
       id: newId('notif'),
       title: 'Commande mise à jour',
-      message: `Sous-commande ${sub.reference} (${sub.establishmentName}) : ${SUBORDER_STATUS_LABELS_FR[status]}.`,
+      message: `Sous-commande ${sub.reference} : ${SUBORDER_STATUS_LABELS_FR[status]}.`,
       channel: 'in_app',
       status: 'unread',
       target: 'customer',

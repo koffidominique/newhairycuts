@@ -135,7 +135,7 @@ import {
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
 import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
 import { buildDailyRevenueSeries, computeForecast } from '../../domain/forecast';
-import { canTransitionSubOrder } from '../../domain/marketplaceOrders';
+import { canTransitionSubOrder, isSubOrderAvailabilityVerified } from '../../domain/marketplaceOrders';
 import { listEstablishmentReturns } from '../../domain/marketplaceReturns';
 import {
   buildMarketplaceStatsReportRows,
@@ -2444,6 +2444,20 @@ export function SalonDashboard({
                         <p className="mt-1 text-sm font-semibold">
                           {sub.items.map((i) => `${i.qty}× ${i.productName}`).join(', ')}
                         </p>
+                        {isSubOrderAvailabilityVerified(sub) ? (
+                          <p className="mt-1 text-xs font-medium text-success">
+                            Disponibilité vérifiée
+                            {sub.availabilityCheckedAt ? ` le ${formatDateTimeFr(sub.availabilityCheckedAt)}` : ''}
+                          </p>
+                        ) : sub.status === 'pending' ? (
+                          <p className="mt-1 text-xs font-medium text-warning">
+                            Disponibilité non vérifiée — confirmer la commande validera le stock.
+                          </p>
+                        ) : sub.status === 'confirmed' ? (
+                          <p className="mt-1 text-xs font-medium text-warning">
+                            Disponibilité non vérifiée — préparation en attente de la vérification webmaster.
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <span
@@ -2481,7 +2495,11 @@ export function SalonDashboard({
                           </MotionButton>
                         )}
                         {sub.status === 'confirmed' && (
-                          <MotionButton size="sm" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'preparing')}>
+                          <MotionButton
+                            size="sm"
+                            disabled={orderBusy || !isSubOrderAvailabilityVerified(sub)}
+                            onClick={() => handleAdvanceOrder(order.id, sub.id, 'preparing')}
+                          >
                             Préparer
                           </MotionButton>
                         )}

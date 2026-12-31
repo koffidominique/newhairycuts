@@ -5,7 +5,7 @@
  * les parcours local (démo) et API convergent — une transition hors table
  * est refusée des deux côtés.
  */
-import type { OrderStatus } from '../types/domain';
+import type { OrderStatus, VendorSubOrder } from '../types/domain';
 
 export const ORDER_STATUS_LABELS_FR: Record<OrderStatus, string> = {
   pending: 'En attente',
@@ -61,6 +61,18 @@ export const CUSTOMER_CANCELLABLE_STATUSES: OrderStatus[] = ['pending', 'confirm
 export function canCustomerCancelSubOrder(status: OrderStatus): boolean {
   return CUSTOMER_CANCELLABLE_STATUSES.includes(status);
 }
+
+/** Disponibilité confirmée (webmaster ou confirmation du salon) : préparation autorisée. */
+export function isSubOrderAvailabilityVerified(
+  sub: Pick<VendorSubOrder, 'availabilityOutcome'>
+): boolean {
+  return sub.availabilityOutcome === 'available';
+}
+
+export const AVAILABILITY_OUTCOME_LABELS_FR: Record<'available' | 'unavailable', string> = {
+  available: 'Disponibilité vérifiée',
+  unavailable: 'Produit indisponible',
+};
 
 /** Index dans la chaîne nominale (0..5), -1 pour les statuts terminaux hors chaîne. */
 export function subOrderProgressIndex(status: OrderStatus): number {
