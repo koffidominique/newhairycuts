@@ -24,6 +24,7 @@ import type {
   PaymentEntry,
   PaymentMethod,
   PlatformAnnouncement,
+  ProductReview,
   ProductItem,
   ProductModerationStatus,
   SalonAudience,
@@ -39,6 +40,19 @@ import type {
 } from '../types/domain';
 import { addMinutesToTime, generateId, generateRef, hashPinLocal, timesOverlap, todayIsoDate } from '../utils/format';
 import { PERMISSION_LABELS } from '../config/permissions';
+import {
+  canCustomerCancelSubOrder,
+  canTransitionSubOrder,
+  ORDER_STATUS_LABELS_FR,
+} from '../domain/marketplaceOrders';
+import {
+  aggregateProductRating,
+  findReviewablePurchase,
+  hasCustomerReviewed,
+  orderMatchesCustomer,
+  reviewCustomerKey,
+  type ReviewCustomerIdentity,
+} from '../domain/productReviews';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -761,6 +775,56 @@ export function createMarketplaceOrder(
   return { db: updatedDb, order };
 }
 
+/** Restitue le stock d'une sous-commande annulée (mouvements « return »). */
+function restoreCancelledSubOrderStock(
+  db: HairyCutDatabase,
+  sub: VendorSubOrder,
+  actorName: string,
+  nowIso: string
+): Pick<HairyCutDatabase, 'products' | 'inventoryMovements'> {
+  const products = db.products.map((prod) => ({ ...prod }));
+  const movements = [...db.inventoryMovements];
+  for (const item of sub.items) {
+    const idx = products.findIndex((prod) => prod.id === item.productId);
+    if (idx === -1) continue;
+    const resultingQty = products[idx].stockQty + item.qty;
+    products[idx] = { ...products[idx], stockQty: resultingQty, updatedAt: nowIso };
+    movements.unshift({
+      id: generateId('mov'),
+      establishmentId: sub.establishmentId,
+      productId: item.productId,
+      productName: item.productName,
+      type: 'return',
+      deltaQty: item.qty,
+      resultingQty,
+      reason: `Annulation sous-commande ${sub.reference} (stock restitué)`,
+      referenceId: sub.parentOrderId,
+      operatorName: actorName,
+      createdAt: nowIso,
+    });
+  }
+  return { products, inventoryMovements: movements };
+}
+
+function customerSubOrderNotification(
+  order: MarketplaceOrder,
+  sub: VendorSubOrder,
+  status: OrderStatus,
+  nowIso: string
+): HairyCutDatabase['notifications'][number] {
+  return {
+    id: generateId('notif'),
+    title: 'Commande mise à jour',
+    message: `Sous-commande ${sub.reference} (${sub.establishmentName}) : ${ORDER_STATUS_LABELS_FR[status]}.`,
+    channel: 'in_app',
+    status: 'unread',
+    target: 'customer',
+    userId: order.customerUserId,
+    establishmentId: sub.establishmentId,
+    createdAt: nowIso,
+  };
+}
+
 export function updateVendorSubOrderStatus(
   db: HairyCutDatabase,
   orderId: string,
@@ -776,16 +840,25 @@ export function updateVendorSubOrderStatus(
   if (sub.establishmentId !== establishmentId) {
     throw new Error('Action interdite : vous ne pouvez modifier que vos propres sous-commandes.');
   }
+  if (!canTransitionSubOrder(sub.status, status)) {
+    throw new Error(
+      `Transition impossible pour ${sub.reference} : ${ORDER_STATUS_LABELS_FR[sub.status]} → ${ORDER_STATUS_LABELS_FR[status]}.`
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const restored = status === 'cancelled' ? restoreCancelledSubOrderStock(db, sub, actorName, nowIso) : null;
   return appendAudit(
     {
       ...db,
+      ...(restored ?? {}),
+      notifications: [customerSubOrderNotification(order, sub, status, nowIso), ...db.notifications],
       orders: db.orders.map((o) =>
         o.id !== orderId
           ? o
           : {
               ...o,
               subOrders: o.subOrders.map((s) =>
-                s.id === subOrderId ? { ...s, status, updatedAt: new Date().toISOString() } : s
+                s.id === subOrderId ? { ...s, status, updatedAt: nowIso } : s
               ),
             }
       ),
@@ -798,6 +871,72 @@ export function updateVendorSubOrderStatus(
       entityId: sub.reference,
       details: `Statut sous-commande : ${sub.status} → ${status}.`,
       establishmentId,
+    }
+  );
+}
+
+/**
+ * Annulation d'une sous-commande par le client lui-même (statuts
+ * « pending »/« confirmed » uniquement) : stock restitué au salon
+ * vendeur, salon notifié, action auditée.
+ */
+export function cancelSubOrderByCustomer(
+  db: HairyCutDatabase,
+  orderId: string,
+  subOrderId: string,
+  customer: ReviewCustomerIdentity
+): HairyCutDatabase {
+  const order = db.orders.find((o) => o.id === orderId);
+  const sub = order?.subOrders.find((candidate) => candidate.id === subOrderId);
+  if (!order || !sub) throw new Error('Sous-commande introuvable.');
+  if (!orderMatchesCustomer(order, customer)) {
+    throw new Error('Cette sous-commande n’appartient pas à ce client.');
+  }
+  if (!canCustomerCancelSubOrder(sub.status)) {
+    throw new Error(
+      `Cette sous-commande ne peut plus être annulée (statut : ${ORDER_STATUS_LABELS_FR[sub.status]}).`
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const actorName = customer.customerName?.trim() || order.customerName;
+  const restored = restoreCancelledSubOrderStock(db, sub, actorName, nowIso);
+  return appendAudit(
+    {
+      ...db,
+      ...restored,
+      notifications: [
+        {
+          id: generateId('notif'),
+          title: 'Annulation client',
+          message: `Le client a annulé la sous-commande ${sub.reference} — les articles sont restitués en stock.`,
+          channel: 'in_app',
+          status: 'unread',
+          target: 'salon',
+          establishmentId: sub.establishmentId,
+          senderName: actorName,
+          createdAt: nowIso,
+        },
+        ...db.notifications,
+      ],
+      orders: db.orders.map((o) =>
+        o.id !== orderId
+          ? o
+          : {
+              ...o,
+              subOrders: o.subOrders.map((candidate) =>
+                candidate.id === subOrderId ? { ...candidate, status: 'cancelled' as OrderStatus, updatedAt: nowIso } : candidate
+              ),
+            }
+      ),
+    },
+    {
+      actorName,
+      actorRole: 'customer',
+      action: 'SUBORDER_CANCELLED_BY_CUSTOMER',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      details: `Annulation client de la sous-commande (${ORDER_STATUS_LABELS_FR[sub.status]} → Annulée), stock restitué.`,
+      establishmentId: sub.establishmentId,
     }
   );
 }
@@ -1882,10 +2021,18 @@ export function webmasterUpdateOrderStatus(
   const order = db.orders.find((o) => o.id === orderId);
   if (!order) throw new Error('Commande introuvable.');
   const nowIso = new Date().toISOString();
+  let base: HairyCutDatabase = db;
+  if (status === 'cancelled') {
+    for (const sub of order.subOrders) {
+      if (sub.status === 'cancelled') continue;
+      const restored = restoreCancelledSubOrderStock(base, sub, actorName, nowIso);
+      base = { ...base, ...restored };
+    }
+  }
   return appendAudit(
     {
-      ...db,
-      orders: db.orders.map((o) =>
+      ...base,
+      orders: base.orders.map((o) =>
         o.id !== orderId
           ? o
           : {
@@ -2092,6 +2239,76 @@ export function toggleFavoriteSalon(db: HairyCutDatabase, establishmentId: strin
     ? current.favoriteSalonIds.filter((id) => id !== establishmentId)
     : [...current.favoriteSalonIds, establishmentId];
   return updateCustomerPreferences(db, { favoriteSalonIds });
+}
+
+/**
+ * Dépôt d'un avis produit (achat vérifié requis : sous-commande expédiée
+ * ou livrée du client, un seul avis par client et par produit). Met à
+ * jour l'agrégat `rating`/`reviewCount` affiché du produit.
+ */
+export function addProductReview(
+  db: HairyCutDatabase,
+  input: {
+    productId: string;
+    rating: number;
+    comment?: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerUserId?: string;
+  }
+): { db: HairyCutDatabase; review: ProductReview } {
+  const product = db.products.find((prod) => prod.id === input.productId);
+  if (!product) throw new Error('Produit introuvable.');
+  const rating = Math.round(input.rating);
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+    throw new Error('La note doit être comprise entre 1 et 5.');
+  }
+  const identity: ReviewCustomerIdentity = {
+    customerName: input.customerName,
+    customerPhone: input.customerPhone,
+    customerUserId: input.customerUserId,
+  };
+  const purchase = findReviewablePurchase(db, product.id, identity);
+  if (!purchase) {
+    throw new Error('Seuls les clients ayant reçu ce produit (expédié ou livré) peuvent laisser un avis.');
+  }
+  if (hasCustomerReviewed(db, product.id, identity)) {
+    throw new Error('Vous avez déjà laissé un avis pour ce produit.');
+  }
+  const nowIso = new Date().toISOString();
+  const review: ProductReview = {
+    id: generateId('rev'),
+    productId: product.id,
+    establishmentId: product.establishmentId,
+    orderId: purchase.order.id,
+    customerName: input.customerName?.trim() || purchase.order.customerName,
+    customerKey: reviewCustomerKey(identity),
+    rating,
+    comment: (input.comment ?? '').trim().slice(0, 500),
+    createdAt: nowIso,
+  };
+  const aggregate = aggregateProductRating(product.rating, product.reviewCount, rating);
+  const nextDb = appendAudit(
+    {
+      ...db,
+      productReviews: [review, ...(db.productReviews ?? [])],
+      products: db.products.map((prod) =>
+        prod.id === product.id
+          ? { ...prod, rating: aggregate.rating, reviewCount: aggregate.reviewCount, updatedAt: nowIso }
+          : prod
+      ),
+    },
+    {
+      actorName: review.customerName,
+      actorRole: 'customer',
+      action: 'PRODUCT_REVIEW_CREATED',
+      entityType: 'product',
+      entityId: product.id,
+      details: `Avis ${rating}/5 sur ${product.name}.`,
+      establishmentId: product.establishmentId,
+    }
+  );
+  return { db: nextDb, review };
 }
 
 export function toggleFavoriteProduct(db: HairyCutDatabase, productId: string): HairyCutDatabase {
