@@ -393,6 +393,16 @@ export interface VendorSubOrder {
   status: OrderStatus;
   fulfillmentMode: 'pickup' | 'seller_delivery';
   updatedAt: string;
+  /**
+   * Vérification de disponibilité (modèle dropshipping) : le webmaster
+   * contacte la boutique pour confirmer le stock, ou la confirmation de
+   * la commande par le salon vaut vérification. La préparation est
+   * bloquée tant que le résultat n'est pas 'available'.
+   */
+  availabilityOutcome?: 'available' | 'unavailable';
+  availabilityCheckedAt?: string;
+  availabilityCheckedBy?: string;
+  availabilityNote?: string;
 }
 
 /** Avis client vérifié sur un produit marketplace (achat expédié/livré requis). */

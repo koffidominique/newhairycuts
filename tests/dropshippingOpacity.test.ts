@@ -30,6 +30,13 @@ describe('Opacité vendeur côté client (dropshipping)', () => {
     expect(customer).not.toContain('{sub.establishmentName}');
   });
 
+  it('notifications client : aucun message ne nomme le salon vendeur', () => {
+    const store = source('src/services/hairycutStore.ts');
+    const server = source('server/tenantResources.ts');
+    expect(store).not.toContain('(${sub.establishmentName})');
+    expect(server).not.toContain('(${sub.establishmentName})');
+  });
+
   it('superadmin : la coordination expose les contacts du vendeur à vérifier', () => {
     const admin = source('src/components/superadmin/SuperadminPortal.tsx');
     expect(admin).toContain('À contacter pour vérification de disponibilité');

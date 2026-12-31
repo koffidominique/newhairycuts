@@ -36,6 +36,7 @@ import {
   computePlatformMarketplaceStats,
 } from '../../domain/marketplaceStats';
 import { describeCoupon, listPlatformCoupons } from '../../domain/marketplacePromotions';
+import { isSubOrderAvailabilityVerified } from '../../domain/marketplaceOrders';
 import {
   ElevatedCard,
   INPUT_CLASS,
@@ -54,6 +55,7 @@ import {
   setMarketplaceCouponActive,
   toggleOrganizationSuspension,
   updateSubscriptionPlan,
+  verifySubOrderAvailability,
   webmasterUpdateOrderStatus,
 } from '../../services/hairycutStore';
 import { fetchNeonSummary, pushNeonState, type NeonSummary } from '../../services/neonSync';
@@ -112,6 +114,7 @@ export function SuperadminPortal({
   onConsumeNewAdminPath?: () => void;
 }) {
   const [section, setSection] = useState<AdminNavSection>('overview');
+  const [availabilityCancelSubId, setAvailabilityCancelSubId] = useState<string | null>(null);
   const [platformCouponForm, setPlatformCouponForm] = useState({
     code: '',
     kind: 'percent' as 'percent' | 'fixed',
@@ -1569,6 +1572,83 @@ export function SuperadminPortal({
                                         ? ` · ${vendorEst.commune}${vendorEst.city && vendorEst.city !== vendorEst.commune ? `, ${vendorEst.city}` : ''}`
                                         : ''}
                                     </p>
+                                    {(so.status === 'pending' || so.status === 'confirmed') &&
+                                      (isSubOrderAvailabilityVerified(so) ? (
+                                        <p className="font-medium text-success">
+                                          Disponibilité vérifiée
+                                          {so.availabilityCheckedAt
+                                            ? ` le ${formatDateTimeFr(so.availabilityCheckedAt)}`
+                                            : ''}
+                                          {so.availabilityCheckedBy ? ` par ${so.availabilityCheckedBy}` : ''}
+                                        </p>
+                                      ) : (
+                                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                          <span className="font-medium text-warning">Disponibilité non vérifiée</span>
+                                          <MotionButton
+                                            size="sm"
+                                            variant="accent"
+                                            onClick={() => {
+                                              try {
+                                                const result = verifySubOrderAvailability(db, {
+                                                  orderId: order.id,
+                                                  subOrderId: so.id,
+                                                  actorName: adminEmail ?? 'Webmaster',
+                                                  available: true,
+                                                });
+                                                onUpdateDb(result.db);
+                                                onNotify('Disponibilité marquée comme vérifiée.', 'success');
+                                              } catch (err) {
+                                                onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                                              }
+                                            }}
+                                          >
+                                            Disponible — vérifier
+                                          </MotionButton>
+                                          {availabilityCancelSubId === so.id ? (
+                                            <>
+                                              <span className="font-medium">
+                                                Annuler cette sous-commande ? Stock restitué, client notifié.
+                                              </span>
+                                              <MotionButton
+                                                size="sm"
+                                                variant="danger"
+                                                onClick={() => {
+                                                  try {
+                                                    const result = verifySubOrderAvailability(db, {
+                                                      orderId: order.id,
+                                                      subOrderId: so.id,
+                                                      actorName: adminEmail ?? 'Webmaster',
+                                                      available: false,
+                                                    });
+                                                    onUpdateDb(result.db);
+                                                    setAvailabilityCancelSubId(null);
+                                                    onNotify('Sous-commande annulée : produit indisponible.', 'success');
+                                                  } catch (err) {
+                                                    onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+                                                  }
+                                                }}
+                                              >
+                                                Oui, annuler
+                                              </MotionButton>
+                                              <MotionButton
+                                                size="sm"
+                                                variant="secondary"
+                                                onClick={() => setAvailabilityCancelSubId(null)}
+                                              >
+                                                Non
+                                              </MotionButton>
+                                            </>
+                                          ) : (
+                                            <MotionButton
+                                              size="sm"
+                                              variant="danger"
+                                              onClick={() => setAvailabilityCancelSubId(so.id)}
+                                            >
+                                              Signaler indisponible
+                                            </MotionButton>
+                                          )}
+                                        </div>
+                                      ))}
                                   </div>
                                 );
                               })}

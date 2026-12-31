@@ -45,6 +45,7 @@ import { PERMISSION_LABELS } from '../config/permissions';
 import {
   canCustomerCancelSubOrder,
   canTransitionSubOrder,
+  isSubOrderAvailabilityVerified,
   ORDER_STATUS_LABELS_FR,
 } from '../domain/marketplaceOrders';
 import {
@@ -1029,7 +1030,7 @@ function customerSubOrderNotification(
   return {
     id: generateId('notif'),
     title: 'Commande mise à jour',
-    message: `Sous-commande ${sub.reference} (${sub.establishmentName}) : ${ORDER_STATUS_LABELS_FR[status]}.`,
+    message: `Sous-commande ${sub.reference} : ${ORDER_STATUS_LABELS_FR[status]}.`,
     channel: 'in_app',
     status: 'unread',
     target: 'customer',
@@ -1059,8 +1060,25 @@ export function updateVendorSubOrderStatus(
       `Transition impossible pour ${sub.reference} : ${ORDER_STATUS_LABELS_FR[sub.status]} → ${ORDER_STATUS_LABELS_FR[status]}.`
     );
   }
+  // Dropshipping : la préparation exige une disponibilité vérifiée —
+  // soit par le webmaster après contact avec la boutique, soit par la
+  // confirmation de commande du détenteur du stock (ci-dessous).
+  if (status === 'preparing' && !isSubOrderAvailabilityVerified(sub)) {
+    throw new Error(
+      'Disponibilité non vérifiée : la boutique doit d’abord être contactée pour confirmer le stock avant la préparation.'
+    );
+  }
   const nowIso = new Date().toISOString();
   const restored = status === 'cancelled' ? restoreCancelledSubOrderStock(db, sub, actorName, nowIso) : null;
+  const autoVerified: Partial<VendorSubOrder> =
+    status === 'confirmed' && !isSubOrderAvailabilityVerified(sub)
+      ? {
+          availabilityOutcome: 'available',
+          availabilityCheckedAt: nowIso,
+          availabilityCheckedBy: actorName,
+          availabilityNote: 'Confirmée par le salon vendeur.',
+        }
+      : {};
   return appendAudit(
     {
       ...db,
@@ -1072,7 +1090,7 @@ export function updateVendorSubOrderStatus(
           : {
               ...o,
               subOrders: o.subOrders.map((s) =>
-                s.id === subOrderId ? { ...s, status, updatedAt: nowIso } : s
+                s.id === subOrderId ? { ...s, ...autoVerified, status, updatedAt: nowIso } : s
               ),
             }
       ),
@@ -1087,6 +1105,114 @@ export function updateVendorSubOrderStatus(
       establishmentId,
     }
   );
+}
+
+
+/**
+ * Vérification de disponibilité par le webmaster (dropshipping) : après
+ * contact avec la boutique, il enregistre le résultat. Disponible →
+ * la sous-commande peut être préparée (salon notifié). Indisponible →
+ * sous-commande annulée, stock restitué, client notifié.
+ */
+export function verifySubOrderAvailability(
+  db: HairyCutDatabase,
+  input: {
+    orderId: string;
+    subOrderId: string;
+    actorName: string;
+    available: boolean;
+    note?: string;
+  }
+): { db: HairyCutDatabase; subOrder: VendorSubOrder } {
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error('Commande introuvable.');
+  const sub = order.subOrders.find((candidate) => candidate.id === input.subOrderId);
+  if (!sub) throw new Error('Sous-commande introuvable.');
+  if (sub.status !== 'pending' && sub.status !== 'confirmed') {
+    throw new Error('La disponibilité ne peut plus être vérifiée sur cette sous-commande.');
+  }
+  if (isSubOrderAvailabilityVerified(sub)) {
+    throw new Error('Disponibilité déjà vérifiée pour cette sous-commande.');
+  }
+  const nowIso = new Date().toISOString();
+  const note = (input.note ?? '').trim();
+
+  if (input.available) {
+    const verified: VendorSubOrder = {
+      ...sub,
+      availabilityOutcome: 'available',
+      availabilityCheckedAt: nowIso,
+      availabilityCheckedBy: input.actorName,
+      availabilityNote: note || 'Disponibilité confirmée par la boutique.',
+      updatedAt: nowIso,
+    };
+    const nextDb = appendAudit(
+      {
+        ...db,
+        orders: db.orders.map((o) =>
+          o.id !== order.id
+            ? o
+            : { ...o, subOrders: o.subOrders.map((s) => (s.id === sub.id ? verified : s)) }
+        ),
+        notifications: [
+          {
+            id: generateId('ntf'),
+            title: 'Disponibilité vérifiée',
+            message: `${sub.reference} : la plateforme a vérifié la disponibilité auprès de votre boutique, vous pouvez préparer la commande.`,
+            channel: 'in_app' as const,
+            status: 'unread' as const,
+            target: 'salon' as const,
+            establishmentId: sub.establishmentId,
+            createdAt: nowIso,
+          },
+          ...db.notifications,
+        ],
+      },
+      {
+        actorName: input.actorName,
+        actorRole: 'super_admin',
+        action: 'AVAILABILITY_VERIFIED',
+        entityType: 'sub_order',
+        entityId: sub.reference,
+        establishmentId: sub.establishmentId,
+        details: `Disponibilité vérifiée avant préparation${note ? ` — ${note}` : ''}.`,
+      }
+    );
+    return { db: nextDb, subOrder: verified };
+  }
+
+  const restored = restoreCancelledSubOrderStock(db, sub, input.actorName, nowIso);
+  const cancelled: VendorSubOrder = {
+    ...sub,
+    status: 'cancelled',
+    availabilityOutcome: 'unavailable',
+    availabilityCheckedAt: nowIso,
+    availabilityCheckedBy: input.actorName,
+    availabilityNote: note || 'Produit indisponible chez la boutique.',
+    updatedAt: nowIso,
+  };
+  const nextDb = appendAudit(
+    {
+      ...db,
+      ...restored,
+      notifications: [customerSubOrderNotification(order, cancelled, 'cancelled', nowIso), ...db.notifications],
+      orders: db.orders.map((o) =>
+        o.id !== order.id
+          ? o
+          : { ...o, subOrders: o.subOrders.map((s) => (s.id === sub.id ? cancelled : s)) }
+      ),
+    },
+    {
+      actorName: input.actorName,
+      actorRole: 'super_admin',
+      action: 'AVAILABILITY_UNAVAILABLE',
+      entityType: 'sub_order',
+      entityId: sub.reference,
+      establishmentId: sub.establishmentId,
+      details: `Produit indisponible confirmé par la boutique : sous-commande annulée, stock restitué${note ? ` — ${note}` : ''}.`,
+    }
+  );
+  return { db: nextDb, subOrder: cancelled };
 }
 
 /**
@@ -1216,7 +1342,7 @@ export function requestSubOrderReturn(
         {
           id: generateId('notif'),
           title: 'Demande de retour',
-          message: `Retour ${returnRequest.reference} sur ${sub.reference} (${sub.establishmentName}) : ${reason}`,
+          message: `Retour ${returnRequest.reference} sur ${sub.reference} : ${reason}`,
           channel: 'in_app',
           status: 'unread',
           target: 'salon',
@@ -1312,8 +1438,8 @@ export function decideSubOrderReturn(
           id: generateId('notif'),
           title: approved ? 'Retour accepté' : 'Retour refusé',
           message: approved
-            ? `Votre retour ${request.reference} (${sub.establishmentName}) est accepté : remboursement de ${formatXof(sub.subtotalXof)}${restocked ? ', articles restitués en stock' : ''}.`
-            : `Votre retour ${request.reference} (${sub.establishmentName}) a été refusé par le salon.`,
+            ? `Votre retour ${request.reference} est accepté : remboursement de ${formatXof(sub.subtotalXof)}${restocked ? ', articles restitués en stock' : ''}.`
+            : `Votre retour ${request.reference} a été refusé.`,
           channel: 'in_app',
           status: 'unread',
           target: 'customer',
