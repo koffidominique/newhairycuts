@@ -7,11 +7,13 @@ import {
   Heart,
   Moon,
   Package,
+  RotateCcw,
+  Star,
   Store,
   Sun,
   User,
 } from 'lucide-react';
-import type { AppUniverse, HairyCutDatabase } from '../../types/domain';
+import type { AppUniverse, HairyCutDatabase, MarketplaceOrder } from '../../types/domain';
 import { formatDateTimeFr, formatXof } from '../../utils/format';
 import {
   ElevatedCard,
@@ -24,6 +26,8 @@ import {
 } from '../ui/MotionPrimitives';
 import { InternalChat } from '../shared/InternalChat';
 import {
+  addProductReview,
+  cancelSubOrderByCustomer,
   computeMarketplacePrice,
   getEffectiveCustomerPreferences,
   toggleFavoriteProduct,
@@ -33,6 +37,17 @@ import {
 } from '../../services/hairycutStore';
 import { BrandLogo } from '../shared/BrandLogo';
 import { updateBookingStatusViaApi } from '../../services/tenantApiClient';
+import {
+  canCustomerCancelSubOrder,
+  SUBORDER_FLOW_LABELS_FR,
+  subOrderProgressIndex,
+} from '../../domain/marketplaceOrders';
+import {
+  getProductReviews,
+  hasCustomerReviewed,
+  reviewCustomerKey,
+  REVIEWABLE_SUBORDER_STATUSES,
+} from '../../domain/productReviews';
 
 interface CustomerPortalProps {
   db: HairyCutDatabase;
@@ -46,6 +61,9 @@ interface CustomerPortalProps {
   /** Si présent, l'annulation de réservation passe par l'API serveur. */
   userToken?: string | null;
   onServerSynced?: () => void | Promise<void>;
+  /** Panier marketplace (rachat des anciens achats), le cas échéant. */
+  cart?: { productId: string; qty: number }[];
+  onChangeCart?: (next: { productId: string; qty: number }[]) => void;
 }
 
 const ORDER_STATUS_FR: Record<string, string> = {
@@ -79,9 +97,16 @@ export function CustomerPortal({
   onToggleTheme,
   userToken,
   onServerSynced,
+  cart = [],
+  onChangeCart,
 }: CustomerPortalProps) {
   const prefs = getEffectiveCustomerPreferences(db);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [cancelSubId, setCancelSubId] = useState<string | null>(null);
+  const [reviewProductId, setReviewProductId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
   const [section, setSection] = useState<'bookings' | 'orders' | 'favorites' | 'loyalty' | 'messages' | 'profile'>('bookings');
 
   const [fullName, setFullName] = useState(prefs.fullName);
@@ -118,6 +143,68 @@ export function CustomerPortal({
     } finally {
       setCancelBusy(false);
     }
+  }
+
+  const reviewIdentity = { customerName: prefs.fullName, customerPhone: prefs.phone };
+
+  function handleCancelSubOrder(orderId: string, subId: string) {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      onUpdateDb(cancelSubOrderByCustomer(db, orderId, subId, reviewIdentity));
+      setCancelSubId(null);
+      onNotify('Sous-commande annulée — le salon a été notifié et le stock restitué.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  function handleSubmitItemReview(productId: string) {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    try {
+      const result = addProductReview(db, {
+        productId,
+        rating: reviewRating,
+        comment: reviewComment,
+        customerName: prefs.fullName,
+        customerPhone: prefs.phone,
+      });
+      onUpdateDb(result.db);
+      setReviewProductId(null);
+      setReviewComment('');
+      onNotify('Merci ! Votre avis a été publié.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Impossible de publier l’avis.', 'error');
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  function handleReorder(order: MarketplaceOrder) {
+    if (!onChangeCart) return;
+    const merged = new Map<string, number>(cart.map((entry) => [entry.productId, entry.qty]));
+    let addedUnits = 0;
+    for (const sub of order.subOrders) {
+      if (sub.status === 'cancelled' || sub.status === 'refunded') continue;
+      for (const item of sub.items) {
+        const product = db.products.find((prod) => prod.id === item.productId);
+        if (!product || product.stockQty <= 0) continue;
+        const current = merged.get(item.productId) ?? 0;
+        const target = Math.min(current + item.qty, product.stockQty);
+        if (target > current) addedUnits += target - current;
+        merged.set(item.productId, target);
+      }
+    }
+    if (addedUnits === 0) {
+      onNotify('Ces articles sont actuellement en rupture de stock.', 'error');
+      return;
+    }
+    onChangeCart([...merged.entries()].map(([productId, qty]) => ({ productId, qty })));
+    onNotify(`${addedUnits} article(s) ajouté(s) au panier.`, 'success');
+    onNavigateUniverse('public');
   }
 
   function handleSaveProfile(e: React.FormEvent) {
@@ -240,9 +327,17 @@ export function CustomerPortal({
                           {ord.paymentStatus === 'confirmed' ? 'Paiement encaissé' : 'Paiement à régler / vérifier'}
                         </h3>
                       </div>
-                      <span className="text-lg font-mono font-bold tabular-nums">
-                        {formatXof(ord.totalXof)}
-                      </span>
+                      <div className="flex flex-col items-start sm:items-end gap-2">
+                        <span className="text-lg font-mono font-bold tabular-nums">
+                          {formatXof(ord.totalXof)}
+                        </span>
+                        {onChangeCart && (
+                          <MotionButton size="sm" variant="secondary" onClick={() => handleReorder(ord)}>
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Racheter ces articles
+                          </MotionButton>
+                        )}
+                      </div>
                     </div>
                     <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                       {ord.subOrders.map((sub) => (
@@ -260,16 +355,135 @@ export function CustomerPortal({
                             <Package className="w-3.5 h-3.5" />
                             {sub.establishmentName}
                           </p>
-                          <ul className="mt-2 space-y-1 text-xs text-ink">
-                            {sub.items.map((it) => (
-                              <li key={it.productId} className="flex justify-between">
-                                <span>
-                                  {it.qty} × {it.productName}
-                                </span>
-                                <span className="font-mono tabular-nums">{formatXof(it.lineTotalXof)}</span>
-                              </li>
-                            ))}
+                          <ul className="mt-2 space-y-1.5 text-xs text-ink">
+                            {sub.items.map((it) => {
+                              const reviewable = REVIEWABLE_SUBORDER_STATUSES.includes(sub.status);
+                              const myReview = getProductReviews(db, it.productId).find(
+                                (review) => review.customerKey === reviewCustomerKey(reviewIdentity)
+                              );
+                              const alreadyReviewed = hasCustomerReviewed(db, it.productId, reviewIdentity);
+                              return (
+                                <li key={it.productId}>
+                                  <div className="flex justify-between gap-2">
+                                    <span>
+                                      {it.qty} × {it.productName}
+                                    </span>
+                                    <span className="font-mono tabular-nums shrink-0">{formatXof(it.lineTotalXof)}</span>
+                                  </div>
+                                  {reviewable && alreadyReviewed && myReview && (
+                                    <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-success font-medium">
+                                      <Star className="w-3 h-3 fill-current" /> Avis laissé : {myReview.rating}/5
+                                    </p>
+                                  )}
+                                  {reviewable && !alreadyReviewed && reviewProductId !== it.productId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReviewProductId(it.productId);
+                                        setReviewRating(5);
+                                        setReviewComment('');
+                                      }}
+                                      className="mt-0.5 text-[11px] font-medium text-primary hover:underline underline-offset-4 cursor-pointer"
+                                    >
+                                      Évaluer ce produit
+                                    </button>
+                                  )}
+                                  {reviewable && !alreadyReviewed && reviewProductId === it.productId && (
+                                    <div className="mt-2 rounded-lg bg-surface border border-line p-3 space-y-2">
+                                      <div className="flex items-center gap-1" role="radiogroup" aria-label="Votre note">
+                                        {[1, 2, 3, 4, 5].map((star) => (
+                                          <button
+                                            key={star}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={reviewRating === star}
+                                            aria-label={`Noter ${star}/5`}
+                                            onClick={() => setReviewRating(star)}
+                                            className="cursor-pointer p-0.5"
+                                          >
+                                            <Star className={`w-5 h-5 ${star <= reviewRating ? 'fill-current text-amber-500' : 'text-muted'}`} />
+                                          </button>
+                                        ))}
+                                        <span className="ml-1 font-mono font-bold tabular-nums">{reviewRating}/5</span>
+                                      </div>
+                                      <input
+                                        className={INPUT_CLASS}
+                                        value={reviewComment}
+                                        maxLength={500}
+                                        onChange={(e) => setReviewComment(e.target.value)}
+                                        placeholder="Votre commentaire (optionnel)"
+                                        aria-label="Votre commentaire"
+                                      />
+                                      <div className="flex gap-2">
+                                        <MotionButton size="sm" disabled={orderBusy} onClick={() => handleSubmitItemReview(it.productId)}>
+                                          Publier l’avis
+                                        </MotionButton>
+                                        <MotionButton size="sm" variant="secondary" disabled={orderBusy} onClick={() => setReviewProductId(null)}>
+                                          Annuler
+                                        </MotionButton>
+                                      </div>
+                                    </div>
+                                  )}
+                                </li>
+                              );
+                            })}
                           </ul>
+
+                          {subOrderProgressIndex(sub.status) >= 0 ? (
+                            <div className="mt-3">
+                              <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                                <div
+                                  className="h-full bg-primary transition-all duration-500"
+                                  style={{
+                                    width: `${(subOrderProgressIndex(sub.status) / (SUBORDER_FLOW_LABELS_FR.length - 1)) * 100}%`,
+                                  }}
+                                />
+                              </div>
+                              <div className="flex justify-between text-[10px] text-muted mt-1">
+                                <span>{SUBORDER_FLOW_LABELS_FR[subOrderProgressIndex(sub.status)]}</span>
+                                <span>
+                                  Étape {subOrderProgressIndex(sub.status) + 1}/{SUBORDER_FLOW_LABELS_FR.length}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="mt-3 text-xs font-semibold text-danger">
+                              {sub.status === 'cancelled'
+                                ? 'Annulée — stock restitué au salon'
+                                : ORDER_STATUS_FR[sub.status]}
+                            </p>
+                          )}
+
+                          {canCustomerCancelSubOrder(sub.status) &&
+                            (cancelSubId === sub.id ? (
+                              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-medium">Confirmer l’annulation de cette sous-commande ?</span>
+                                <MotionButton
+                                  size="sm"
+                                  variant="danger"
+                                  disabled={orderBusy}
+                                  onClick={() => handleCancelSubOrder(ord.id, sub.id)}
+                                >
+                                  Oui, annuler
+                                </MotionButton>
+                                <MotionButton
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={orderBusy}
+                                  onClick={() => setCancelSubId(null)}
+                                >
+                                  Garder
+                                </MotionButton>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setCancelSubId(sub.id)}
+                                className="mt-3 text-xs font-medium text-danger hover:underline underline-offset-4 cursor-pointer"
+                              >
+                                Annuler cette sous-commande
+                              </button>
+                            ))}
                         </div>
                       ))}
                     </div>

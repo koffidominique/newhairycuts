@@ -414,6 +414,8 @@ export default function App() {
           onToggleTheme={() => setDarkMode((d) => !d)}
           userToken={userSession ? userToken : null}
           onServerSynced={refreshUserStateFromServer}
+          cart={cart}
+          onChangeCart={setCart}
         />
       )}
       {universe === 'salon' && userSession && activeMemberships.length === 0 && (

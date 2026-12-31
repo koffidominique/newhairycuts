@@ -131,6 +131,7 @@ import {
 import { FEATURE_LABELS, lowestPlanWithFeature } from '../../domain/featureCatalog';
 import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance } from '../../domain/networkStats';
 import { buildDailyRevenueSeries, computeForecast } from '../../domain/forecast';
+import { canTransitionSubOrder } from '../../domain/marketplaceOrders';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -251,6 +252,7 @@ export function SalonDashboard({
   );
   const [activeOperatorId, setActiveOperatorId] = useState<string>(initialOperatorId ?? 'stf_1');
   const [orderBusy, setOrderBusy] = useState(false);
+  const [cancelSubTargetId, setCancelSubTargetId] = useState<string | null>(null);
   // Re-render quand la classe .dark bascule sur <html> : les couleurs Recharts
   // lues via themeVar() suivent alors le thème actif (tokens --hc-chart-*).
   const [, setThemeTick] = useState(0);
@@ -2024,7 +2026,12 @@ export function SalonDashboard({
                             Prête
                           </MotionButton>
                         )}
-                        {sub.status === 'ready' && (
+                        {sub.status === 'ready' && sub.fulfillmentMode === 'pickup' && (
+                          <MotionButton size="sm" variant="accent" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'delivered')}>
+                            Remise au client
+                          </MotionButton>
+                        )}
+                        {sub.status === 'ready' && sub.fulfillmentMode !== 'pickup' && (
                           <MotionButton size="sm" variant="accent" disabled={orderBusy} onClick={() => handleAdvanceOrder(order.id, sub.id, 'shipped')}>
                             Expédier
                           </MotionButton>
@@ -2034,6 +2041,30 @@ export function SalonDashboard({
                             Livrée
                           </MotionButton>
                         )}
+                        {canTransitionSubOrder(sub.status, 'cancelled') &&
+                          (cancelSubTargetId === sub.id ? (
+                            <>
+                              <span className="text-xs font-medium mr-2">Confirmer l’annulation ? Le stock sera restitué.</span>
+                              <MotionButton
+                                size="sm"
+                                variant="danger"
+                                disabled={orderBusy}
+                                onClick={() => {
+                                  setCancelSubTargetId(null);
+                                  handleAdvanceOrder(order.id, sub.id, 'cancelled');
+                                }}
+                              >
+                                Oui, annuler
+                              </MotionButton>
+                              <MotionButton size="sm" variant="secondary" disabled={orderBusy} onClick={() => setCancelSubTargetId(null)}>
+                                Non
+                              </MotionButton>
+                            </>
+                          ) : (
+                            <MotionButton size="sm" variant="danger" disabled={orderBusy} onClick={() => setCancelSubTargetId(sub.id)}>
+                              Annuler
+                            </MotionButton>
+                          ))}
                       </div>
                     </ElevatedCard>
                     );

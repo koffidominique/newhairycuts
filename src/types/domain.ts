@@ -390,6 +390,20 @@ export interface VendorSubOrder {
   updatedAt: string;
 }
 
+/** Avis client vérifié sur un produit marketplace (achat expédié/livré requis). */
+export interface ProductReview {
+  id: string;
+  productId: string;
+  establishmentId: string;
+  orderId: string;
+  customerName: string;
+  /** Clé d'unicité par client (compte > téléphone > nom normalisé). */
+  customerKey: string;
+  rating: number; // 1..5
+  comment: string;
+  createdAt: string;
+}
+
 export interface MarketplaceOrder {
   id: string;
   reference: string;
@@ -733,6 +747,8 @@ export interface HairyCutDatabase {
   taskCompletions?: TaskCompletion[];
   powerUpLedger?: PowerUpLedgerEntry[];
   establishmentBoosts?: EstablishmentBoost[];
+  /** Avis produits marketplace (optionnel : états persistés antérieurs sans avis). */
+  productReviews?: ProductReview[];
   cashSessionOpenByEst: Record<string, { openedAt: string; openingFloatXof: number; operatorName: string } | null>;
   cms?: SiteCmsContent;
   customerPreferences?: CustomerPreferences;

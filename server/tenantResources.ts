@@ -1853,6 +1853,17 @@ const SUBORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   refunded: [],
 };
 
+const SUBORDER_STATUS_LABELS_FR: Record<OrderStatus, string> = {
+  pending: 'En attente',
+  confirmed: 'Confirmée',
+  preparing: 'En préparation',
+  ready: 'Prête',
+  shipped: 'Expédiée',
+  delivered: 'Livrée',
+  cancelled: 'Annulée',
+  refunded: 'Remboursée',
+};
+
 async function ensureDeliveryForSubOrder(
   client: DbClient,
   order: MarketplaceOrder,
@@ -1953,6 +1964,53 @@ export async function updateSubOrderStatus(
     sub.status = status;
     sub.updatedAt = new Date().toISOString();
     payload.orders = orders;
+
+    // Annulation : restitution du stock (payload + table relationnelle) —
+    // parité avec `updateVendorSubOrderStatus` côté client.
+    if (status === 'cancelled') {
+      const products = legacyArray<ProductItem>(payload, 'products');
+      const movements = legacyArray<HairyCutDatabase['inventoryMovements'][number]>(payload, 'inventoryMovements');
+      for (const item of sub.items) {
+        const idx = products.findIndex((prod) => prod.id === item.productId);
+        if (idx !== -1) {
+          const resultingQty = products[idx].stockQty + item.qty;
+          products[idx] = { ...products[idx], stockQty: resultingQty, updatedAt: sub.updatedAt };
+          movements.unshift({
+            id: newId('mov'),
+            establishmentId: sub.establishmentId,
+            productId: item.productId,
+            productName: item.productName,
+            type: 'return',
+            deltaQty: item.qty,
+            resultingQty,
+            reason: `Annulation sous-commande ${sub.reference} (stock restitué, API serveur)`,
+            referenceId: order.id,
+            operatorName: actor.fullName,
+            createdAt: sub.updatedAt,
+          });
+        }
+        await client.query(
+          `UPDATE ${NEON_SCHEMA}.products SET stock_qty = stock_qty + $2, updated_at = NOW() WHERE id = $1`,
+          [item.productId, item.qty]
+        );
+      }
+      payload.inventoryMovements = movements;
+    }
+
+    // Client notifié à chaque avancement de sa sous-commande.
+    const notifications = legacyArray<HairyCutDatabase['notifications'][number]>(payload, 'notifications');
+    notifications.unshift({
+      id: newId('notif'),
+      title: 'Commande mise à jour',
+      message: `Sous-commande ${sub.reference} (${sub.establishmentName}) : ${SUBORDER_STATUS_LABELS_FR[status]}.`,
+      channel: 'in_app',
+      status: 'unread',
+      target: 'customer',
+      userId: order.customerUserId,
+      establishmentId,
+      createdAt: sub.updatedAt,
+    });
+    payload.notifications = notifications;
 
     appendLegacyAudit(payload, {
       id: newId('aud'),

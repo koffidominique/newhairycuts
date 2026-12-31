@@ -33,9 +33,15 @@ import type {
   PublicTab,
   SalonAudience,
 } from '../../types/domain';
-import { formatXof, generateId, todayIsoDate } from '../../utils/format';
+import { formatDateTimeFr, formatXof, generateId, todayIsoDate } from '../../utils/format';
 import { FEATURE_LABELS, resolvePlanFeatures } from '../../domain/featureCatalog';
 import { resolveCartAddition } from '../../domain/marketplaceCart';
+import {
+  findReviewablePurchase,
+  getProductReviews,
+  hasCustomerReviewed,
+  productReviewsAverage,
+} from '../../domain/productReviews';
 import {
   DrawerSheet,
   ElevatedCard,
@@ -52,6 +58,7 @@ import { QueueWidget } from './QueueWidget';
 import {
   computeMarketplacePrice,
   createBookingWithConflictCheck,
+  addProductReview,
   createMarketplaceOrder,
   getEffectiveCms,
   getEffectiveCustomerPreferences,
@@ -154,6 +161,8 @@ export function PublicPortal({
   // Fiche produit marketplace (modale détail depuis l'accueil ou la boutique)
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [productQty, setProductQty] = useState(1);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [editorialQuery, setEditorialQuery] = useState('');
   const [editorialTheme, setEditorialTheme] = useState<string>('all');
@@ -327,6 +336,17 @@ export function PublicPortal({
     selectedProduct?.promoPriceXof && selectedProduct.promoPriceXof < selectedProduct.priceXof
       ? Math.round((1 - selectedProduct.promoPriceXof / selectedProduct.priceXof) * 100)
       : 0;
+  const selectedReviewIdentity = { customerName: clientPrefs.fullName, customerPhone: clientPrefs.phone };
+  const selectedProductReviews = selectedProduct ? getProductReviews(db, selectedProduct.id) : [];
+  const selectedProductReviewsAverage = selectedProduct
+    ? productReviewsAverage(db, selectedProduct.id)
+    : null;
+  const selectedProductReviewEligibility = selectedProduct
+    ? findReviewablePurchase(db, selectedProduct.id, selectedReviewIdentity)
+    : null;
+  const selectedProductAlreadyReviewed = selectedProduct
+    ? hasCustomerReviewed(db, selectedProduct.id, selectedReviewIdentity)
+    : false;
 
   const selectedSalon = selectedSalonId
     ? db.establishments.find((e) => e.id === selectedSalonId) ?? null
@@ -397,6 +417,8 @@ export function PublicPortal({
     setSelectedProductId(product.id);
     const inCart = cart.find((c) => c.productId === product.id)?.qty ?? 0;
     setProductQty(product.stockQty <= 0 ? 0 : Math.max(1, Math.min(inCart || 1, product.stockQty)));
+    setReviewRating(5);
+    setReviewComment('');
   }
 
   function addProductToCart(product: ProductItem, qty: number): boolean {
@@ -2215,6 +2237,111 @@ export function PublicPortal({
                   Paiement espèces, Wave, Orange Money ou MTN MoMo — confirmée dans le panier.
                 </p>
               </div>
+            </div>
+
+            <div className="md:col-span-2 border-t border-line pt-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold">Avis clients</h4>
+                {selectedProductReviewsAverage !== null && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink">
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    {selectedProductReviewsAverage.toFixed(1)}/5
+                    <span className="font-normal text-muted">({selectedProductReviews.length} avis déposé(s))</span>
+                  </span>
+                )}
+              </div>
+
+              {selectedProductReviews.length === 0 ? (
+                <p className="text-sm text-muted">
+                  Aucun avis pour le moment — les clients ayant reçu ce produit peuvent partager leur expérience.
+                </p>
+              ) : (
+                <ul className="space-y-3 max-h-56 overflow-y-auto pr-1">
+                  {selectedProductReviews.map((review) => (
+                    <li key={review.id} className="text-sm border-b border-line pb-3 last:border-b-0 last:pb-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{review.customerName}</span>
+                        <span className="inline-flex items-center gap-0.5" aria-label={`Note ${review.rating} sur 5`}>
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <Star
+                              key={star}
+                              className={`w-3.5 h-3.5 ${star <= review.rating ? 'fill-current text-amber-500' : 'text-muted'}`}
+                            />
+                          ))}
+                        </span>
+                        <span className="text-[11px] text-muted">{formatDateTimeFr(review.createdAt)}</span>
+                      </div>
+                      {review.comment && <p className="mt-1 text-ink leading-relaxed">{review.comment}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {selectedProductReviewEligibility && !selectedProductAlreadyReviewed ? (
+                <div className="rounded-xl bg-surface border border-line p-4 space-y-3">
+                  <p className="text-sm font-semibold">Vous avez acheté ce produit — laissez votre avis</p>
+                  <div className="flex items-center gap-1" role="radiogroup" aria-label="Votre note">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        role="radio"
+                        aria-checked={reviewRating === star}
+                        aria-label={`Noter ${star}/5`}
+                        onClick={() => setReviewRating(star)}
+                        className="cursor-pointer p-0.5"
+                      >
+                        <Star className={`w-6 h-6 ${star <= reviewRating ? 'fill-current text-amber-500' : 'text-muted'}`} />
+                      </button>
+                    ))}
+                    <span className="ml-2 text-sm font-mono font-bold tabular-nums">{reviewRating}/5</span>
+                  </div>
+                  <div>
+                    <label className={LABEL_CLASS} htmlFor="product-review-comment">
+                      Votre commentaire
+                    </label>
+                    <textarea
+                      id="product-review-comment"
+                      className={INPUT_CLASS}
+                      rows={3}
+                      maxLength={500}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="Ce qui vous a plu, la qualité, la livraison…"
+                    />
+                  </div>
+                  <MotionButton
+                    variant="accent"
+                    size="sm"
+                    onClick={() => {
+                      try {
+                        const result = addProductReview(db, {
+                          productId: selectedProduct.id,
+                          rating: reviewRating,
+                          comment: reviewComment,
+                          customerName: clientPrefs.fullName,
+                          customerPhone: clientPrefs.phone,
+                        });
+                        onUpdateDb(result.db);
+                        setReviewComment('');
+                        onNotify('Merci ! Votre avis a été publié.', 'success');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Impossible de publier l’avis.', 'error');
+                      }
+                    }}
+                  >
+                    Publier l’avis
+                  </MotionButton>
+                </div>
+              ) : selectedProductAlreadyReviewed ? (
+                <p className="text-sm text-success font-medium flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" /> Merci — vous avez déjà évalué ce produit.
+                </p>
+              ) : (
+                <p className="text-xs text-muted">
+                  Les avis sont réservés aux clients ayant reçu ce produit (commande expédiée ou livrée).
+                </p>
+              )}
             </div>
           </div>
         )}
