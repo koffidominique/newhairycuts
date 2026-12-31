@@ -35,6 +35,7 @@ import type {
 } from '../../types/domain';
 import { formatXof, generateId, todayIsoDate } from '../../utils/format';
 import { FEATURE_LABELS, resolvePlanFeatures } from '../../domain/featureCatalog';
+import { resolveCartAddition } from '../../domain/marketplaceCart';
 import {
   DrawerSheet,
   ElevatedCard,
@@ -150,6 +151,9 @@ export function PublicPortal({
   const [productCategory, setProductCategory] = useState<string>('all');
   const [productSort, setProductSort] = useState<'popular' | 'price_asc' | 'price_desc'>('popular');
   const [cartOpen, setCartOpen] = useState(false);
+  // Fiche produit marketplace (modale détail depuis l'accueil ou la boutique)
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [productQty, setProductQty] = useState(1);
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [editorialQuery, setEditorialQuery] = useState('');
   const [editorialTheme, setEditorialTheme] = useState<string>('all');
@@ -304,6 +308,26 @@ export function PublicPortal({
   const cartSubtotal = cartDetails.reduce((s, i) => s + i.lineTotalXof, 0);
   const deliveryFee = checkoutMode === 'seller_delivery' && cartCount > 0 ? db.platformSettings.deliveryFeeXof : 0;
 
+  const selectedProduct = selectedProductId
+    ? db.products.find((prod) => prod.id === selectedProductId) ?? null
+    : null;
+  const selectedProductVendor = selectedProduct
+    ? db.establishments.find((e) => e.id === selectedProduct.establishmentId) ?? null
+    : null;
+  const selectedProductCartQty = selectedProduct
+    ? cart.find((c) => c.productId === selectedProduct.id)?.qty ?? 0
+    : 0;
+  const selectedProductUnitPriceXof = selectedProduct
+    ? computeMarketplacePrice(selectedProduct.promoPriceXof ?? selectedProduct.priceXof, markupPercent).publicPriceXof
+    : 0;
+  const selectedProductOriginalPriceXof = selectedProduct
+    ? computeMarketplacePrice(selectedProduct.priceXof, markupPercent).publicPriceXof
+    : 0;
+  const selectedProductPromoPercent =
+    selectedProduct?.promoPriceXof && selectedProduct.promoPriceXof < selectedProduct.priceXof
+      ? Math.round((1 - selectedProduct.promoPriceXof / selectedProduct.priceXof) * 100)
+      : 0;
+
   const selectedSalon = selectedSalonId
     ? db.establishments.find((e) => e.id === selectedSalonId) ?? null
     : null;
@@ -369,22 +393,46 @@ export function PublicPortal({
     }
   }
 
-  function addToCart(product: ProductItem) {
+  function openProduct(product: ProductItem) {
+    setSelectedProductId(product.id);
+    const inCart = cart.find((c) => c.productId === product.id)?.qty ?? 0;
+    setProductQty(product.stockQty <= 0 ? 0 : Math.max(1, Math.min(inCart || 1, product.stockQty)));
+  }
+
+  function addProductToCart(product: ProductItem, qty: number): boolean {
     if (product.stockQty <= 0) {
       onNotify('Ce produit est actuellement en rupture de stock.', 'error');
-      return;
+      return false;
     }
-    const existing = cart.find((c) => c.productId === product.id);
-    if (existing) {
-      if (existing.qty >= product.stockQty) {
-        onNotify(`Stock maximal atteint (${product.stockQty}).`, 'info');
-        return;
-      }
-      onChangeCart(cart.map((c) => (c.productId === product.id ? { ...c, qty: c.qty + 1 } : c)));
-    } else {
-      onChangeCart([...cart, { productId: product.id, qty: 1 }]);
+    const existingQty = cart.find((c) => c.productId === product.id)?.qty ?? 0;
+    const addition = resolveCartAddition(existingQty, product.stockQty, qty);
+    if (addition.addedQty <= 0) {
+      onNotify(`Stock maximal atteint (${product.stockQty}).`, 'info');
+      return false;
     }
-    onNotify(`${product.name} ajouté au panier`, 'success');
+    onChangeCart(
+      existingQty > 0
+        ? cart.map((c) => (c.productId === product.id ? { ...c, qty: addition.cartQty } : c))
+        : [...cart, { productId: product.id, qty: addition.cartQty }]
+    );
+    onNotify(
+      addition.capped
+        ? `${product.name} : seuls ${addition.addedQty} restant(s) en stock ont été ajoutés au panier`
+        : `${product.name} ajouté au panier`,
+      addition.capped ? 'info' : 'success'
+    );
+    return true;
+  }
+
+  function addToCart(product: ProductItem) {
+    addProductToCart(product, 1);
+  }
+
+  function buyNowProduct(product: ProductItem, qty: number) {
+    if (addProductToCart(product, qty)) {
+      setSelectedProductId(null);
+      setCartOpen(true);
+    }
   }
 
   function updateCartQty(productId: string, delta: number) {
@@ -781,15 +829,27 @@ export function PublicPortal({
                     ).publicPriceXof;
                     return (
                       <ElevatedCard key={prod.id} className="overflow-hidden flex flex-col">
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-surface">
+                        <button
+                          type="button"
+                          onClick={() => openProduct(prod)}
+                          aria-label={`Voir les détails de ${prod.name}`}
+                          className="block w-full aspect-[4/3] overflow-hidden bg-surface cursor-pointer transition-opacity hover:opacity-90"
+                        >
                           <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
-                        </div>
+                        </button>
                         <div className="p-5 flex-1 flex flex-col">
                           <div className="text-xs text-ink">
                             {prod.category} · {vendor?.commune ?? 'Abidjan'} · {prod.stockQty} en stock
                           </div>
                           <h3 className="mt-2 text-base font-bold text-ink">
-                            {prod.name}
+                            <button
+                              type="button"
+                              onClick={() => openProduct(prod)}
+                              aria-label={`Voir les détails de ${prod.name}`}
+                              className="text-left cursor-pointer hover:underline underline-offset-4"
+                            >
+                              {prod.name}
+                            </button>
                           </h3>
                           <p className="mt-1 text-xs text-ink line-clamp-2 flex-1">
                             {prod.description}
@@ -1492,9 +1552,14 @@ export function PublicPortal({
                   ).publicPriceXof;
                   return (
                     <ElevatedCard key={prod.id} className="overflow-hidden flex flex-col">
-                      <div className="aspect-[4/3] w-full overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => openProduct(prod)}
+                        aria-label={`Voir les détails de ${prod.name}`}
+                        className="block w-full aspect-[4/3] overflow-hidden cursor-pointer transition-opacity hover:opacity-90"
+                      >
                         <SafeImage src={prod.imageUrl} alt={prod.name} className="w-full h-full" />
-                      </div>
+                      </button>
                       <div className="p-5 flex-1 flex flex-col">
                         <div className="flex items-center justify-between gap-2 text-xs text-ink">
                           <span className="truncate flex items-center gap-1">
@@ -1504,7 +1569,14 @@ export function PublicPortal({
                           <span className="shrink-0">{prod.stockQty} disp.</span>
                         </div>
                         <h3 className="mt-2 text-base font-bold text-ink">
-                          {prod.name}
+                          <button
+                            type="button"
+                            onClick={() => openProduct(prod)}
+                            aria-label={`Voir les détails de ${prod.name}`}
+                            className="text-left cursor-pointer hover:underline underline-offset-4"
+                          >
+                            {prod.name}
+                          </button>
                         </h3>
                         <p className="mt-1 text-xs text-ink line-clamp-2 flex-1">
                           {prod.description}
@@ -1955,6 +2027,196 @@ export function PublicPortal({
               </MotionButton>
             </div>
           </form>
+        )}
+      </ModalDialog>
+
+      {/* Fiche produit marketplace : infos détaillées, quantité, panier / commande */}
+      <ModalDialog
+        open={Boolean(selectedProduct)}
+        onClose={() => setSelectedProductId(null)}
+        title={selectedProduct?.name ?? 'Produit'}
+        subtitle={
+          selectedProductVendor
+            ? `${selectedProductVendor.name} · ${selectedProductVendor.commune}${selectedProductVendor.city && selectedProductVendor.city !== selectedProductVendor.commune ? ` · ${selectedProductVendor.city}` : ''}`
+            : undefined
+        }
+        maxWidth="max-w-3xl"
+      >
+        {selectedProduct && (
+          <div className="grid md:grid-cols-2 gap-6">
+            <div className="relative">
+              <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-surface">
+                <SafeImage src={selectedProduct.imageUrl} alt={selectedProduct.name} className="w-full h-full" />
+              </div>
+              {selectedProductPromoPercent > 0 && (
+                <span className="absolute top-3 left-3 text-[11px] font-bold px-2 py-1 rounded-full bg-primary text-on-primary">
+                  −{selectedProductPromoPercent} %
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold px-2 py-1 rounded-full bg-surface-2 text-ink">
+                  {selectedProduct.category}
+                </span>
+                <span className="text-[11px] font-bold px-2 py-1 rounded-full bg-surface-2 text-ink">
+                  {selectedProduct.stockQty > 0 ? `${selectedProduct.stockQty} en stock` : 'Rupture de stock'}
+                </span>
+                {(selectedProduct.rating > 0 || selectedProduct.reviewCount > 0) && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink">
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    {selectedProduct.rating.toFixed(1)}
+                    {selectedProduct.reviewCount > 0 && (
+                      <span className="font-normal text-muted">({selectedProduct.reviewCount} avis)</span>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <span className="text-2xl font-bold font-mono tabular-nums text-ink">
+                  {formatXof(selectedProductUnitPriceXof)}
+                </span>
+                {selectedProductPromoPercent > 0 && (
+                  <span className="ml-2 text-sm font-mono line-through text-muted">
+                    {formatXof(selectedProductOriginalPriceXof)}
+                  </span>
+                )}
+                <p className="text-[11px] text-muted mt-0.5">
+                  Prix public · frais de livraison calculés au panier selon le mode choisi.
+                </p>
+              </div>
+
+              <p className="text-sm text-ink whitespace-pre-line leading-relaxed">{selectedProduct.description}</p>
+
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm rounded-xl bg-surface border border-line p-4">
+                <div>
+                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Vendeur</dt>
+                  <dd className="mt-0.5 font-medium flex items-center gap-1 min-w-0">
+                    <Store className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{selectedProductVendor?.name ?? 'Salon partenaire'}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Localisation</dt>
+                  <dd className="mt-0.5 font-medium flex items-center gap-1 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {selectedProductVendor?.commune ?? 'Abidjan'}
+                      {selectedProductVendor?.city && selectedProductVendor.city !== selectedProductVendor.commune
+                        ? ` · ${selectedProductVendor.city}`
+                        : ''}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Disponibilité</dt>
+                  <dd className="mt-0.5 font-medium">
+                    {selectedProduct.stockQty > 0
+                      ? selectedProduct.stockQty <= selectedProduct.lowStockThreshold
+                        ? `Plus que ${selectedProduct.stockQty} en stock`
+                        : 'En stock'
+                      : 'Rupture de stock'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted">Livraison</dt>
+                  <dd className="mt-0.5 font-medium">
+                    {formatXof(db.platformSettings.deliveryFeeXof)} ou retrait gratuit au salon
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <span className="text-sm font-medium text-ink block mb-1.5">Quantité</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={productQty <= 1 || selectedProduct.stockQty <= 0}
+                      onClick={() => setProductQty((q) => Math.max(1, q - 1))}
+                      className="w-9 h-9 rounded-lg border border-line bg-surface flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      aria-label="Diminuer la quantité"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="w-10 text-center font-mono font-semibold tabular-nums" aria-live="polite">
+                      {productQty}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={productQty >= selectedProduct.stockQty || selectedProduct.stockQty <= 0}
+                      onClick={() => setProductQty((q) => Math.min(selectedProduct.stockQty, q + 1))}
+                      className="w-9 h-9 rounded-lg border border-line bg-surface flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      aria-label="Augmenter la quantité"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Total produit</p>
+                  <p className="font-mono font-bold tabular-nums text-ink">
+                    {formatXof(selectedProductUnitPriceXof * productQty)}
+                  </p>
+                </div>
+              </div>
+
+              {selectedProductCartQty > 0 && (
+                <p className="text-xs text-muted">
+                  Déjà {selectedProductCartQty} au panier — l’ajout ci-dessous s’additionne, dans la limite du stock.
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <MotionButton
+                  variant="secondary"
+                  className="flex-1"
+                  disabled={selectedProduct.stockQty <= 0}
+                  onClick={() => addProductToCart(selectedProduct, productQty)}
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  {selectedProduct.stockQty > 0 ? 'Ajouter au panier' : 'Épuisé'}
+                </MotionButton>
+                <MotionButton
+                  variant="accent"
+                  className="flex-1"
+                  disabled={selectedProduct.stockQty <= 0}
+                  onClick={() => buyNowProduct(selectedProduct, productQty)}
+                >
+                  Commander maintenant
+                </MotionButton>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateDb(toggleFavoriteProduct(db, selectedProduct.id));
+                    onNotify(
+                      clientPrefs.favoriteProductIds.includes(selectedProduct.id)
+                        ? 'Produit retiré des favoris.'
+                        : 'Produit ajouté aux favoris.',
+                      'info'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-ink hover:underline underline-offset-4 cursor-pointer"
+                >
+                  <Heart
+                    className={`w-4 h-4 ${clientPrefs.favoriteProductIds.includes(selectedProduct.id) ? 'fill-current' : ''}`}
+                  />
+                  {clientPrefs.favoriteProductIds.includes(selectedProduct.id)
+                    ? 'Retirer des favoris'
+                    : 'Ajouter aux favoris'}
+                </button>
+                <p className="text-[11px] text-muted flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  Paiement espèces, Wave, Orange Money ou MTN MoMo — confirmée dans le panier.
+                </p>
+              </div>
+            </div>
+          </div>
         )}
       </ModalDialog>
 
