@@ -75,6 +75,7 @@ import {
   resolveLoyaltySettings,
   type LoyaltyQuote,
 } from '../domain/marketplaceLoyalty';
+import { buildStockAlertNotification } from '../domain/inventoryAlerts';
 
 export function sanitizeProductImageUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -409,22 +410,26 @@ export function executeAtomicSale(
     return seat;
   });
 
-  // Low stock notifications
+  // Alertes stock bas : uniquement au franchissement du seuil à la
+  // baisse (une notification par épisode, rupture distinguée).
   const nextNotifications = [...db.notifications];
+  const alertedProductIds = new Set<string>();
   for (const item of resolvedItems) {
-    if (item.kind === 'product') {
+    if (item.kind === 'product' && !alertedProductIds.has(item.refId)) {
       const updatedProd = nextProducts.find((p) => p.id === item.refId);
-      if (updatedProd && updatedProd.stockQty <= updatedProd.lowStockThreshold) {
-        nextNotifications.unshift({
+      const prevProd = db.products.find((p) => p.id === item.refId);
+      if (updatedProd && prevProd) {
+        const alert = buildStockAlertNotification({
+          product: updatedProd,
+          prevQty: prevProd.stockQty,
+          newQty: updatedProd.stockQty,
           id: generateId('ntf'),
-          title: 'Alerte stock faible',
-          message: `${updatedProd.name} : ${updatedProd.stockQty} restant(s) (seuil : ${updatedProd.lowStockThreshold}).`,
-          channel: 'in_app',
-          status: 'unread',
-          target: 'salon',
-          establishmentId: est.id,
-          createdAt: nowIso,
+          nowIso,
         });
+        if (alert) {
+          nextNotifications.unshift(alert);
+          alertedProductIds.add(item.refId);
+        }
       }
     }
   }
@@ -669,6 +674,7 @@ export function createMarketplaceOrder(
   const nowIso = new Date().toISOString();
 
   const byVendor = new Map<string, MarketplaceOrder['subOrders'][number]['items']>();
+  const stockAlertNotifications: Array<NonNullable<ReturnType<typeof buildStockAlertNotification>>> = [];
   const createdItems: MarketplaceOrder['subOrders'][number]['items'][number][] = [];
 
   for (const raw of input.cartItems) {
@@ -701,6 +707,14 @@ export function createMarketplaceOrder(
       operatorName: input.customerName,
       createdAt: nowIso,
     });
+    const stockAlert = buildStockAlertNotification({
+      product: prod,
+      prevQty: prod.stockQty,
+      newQty: prod.stockQty - qty,
+      id: generateId('ntf'),
+      nowIso,
+    });
+    if (stockAlert) stockAlertNotifications.push(stockAlert);
 
     const list = byVendor.get(est.id) ?? [];
     const createdItem = {
@@ -842,6 +856,7 @@ export function createMarketplaceOrder(
   };
 
   const notifications = [
+    ...stockAlertNotifications,
     ...subOrders.map((so) => ({
       id: generateId('ntf'),
       title: 'Nouvelle commande vendeur',
@@ -1881,9 +1896,17 @@ export function adjustInventory(
     throw new Error(`Stock négatif interdit (stock actuel : ${prod.stockQty}).`);
   }
 
+  const stockAlert = buildStockAlertNotification({
+    product: prod,
+    prevQty: prod.stockQty,
+    newQty: resultingQty,
+    id: generateId('ntf'),
+    nowIso: new Date().toISOString(),
+  });
   return appendAudit(
     {
       ...db,
+      ...(stockAlert ? { notifications: [stockAlert, ...db.notifications] } : {}),
       products: db.products.map((p) =>
         p.id === prod.id ? { ...p, stockQty: resultingQty, updatedAt: new Date().toISOString() } : p
       ),
@@ -2876,9 +2899,20 @@ export function updateProductItem(
     moderationStatus: republished ? 'pending' : existing.moderationStatus,
     updatedAt: new Date().toISOString(),
   };
+  const stockAlert =
+    patch.stockQty != null
+      ? buildStockAlertNotification({
+          product: updated,
+          prevQty: existing.stockQty,
+          newQty: updated.stockQty,
+          id: generateId('ntf'),
+          nowIso: new Date().toISOString(),
+        })
+      : null;
   return appendAudit(
     {
       ...db,
+      ...(stockAlert ? { notifications: [stockAlert, ...db.notifications] } : {}),
       products: db.products.map((p) => (p.id === productId ? updated : p)),
     },
     {
