@@ -22,6 +22,7 @@ import {
   FileText,
   Inbox,
   LockKeyhole,
+  Download,
 } from 'lucide-react';
 import type {
   AdminNavSection,
@@ -29,7 +30,11 @@ import type {
   HairyCutDatabase,
   OrderStatus,
 } from '../../types/domain';
-import { formatDateTimeFr, formatXof } from '../../utils/format';
+import { exportRowsToCsv, formatDateTimeFr, formatXof, todayIsoDate } from '../../utils/format';
+import {
+  buildPlatformMarketplaceReportRows,
+  computePlatformMarketplaceStats,
+} from '../../domain/marketplaceStats';
 import {
   ElevatedCard,
   INPUT_CLASS,
@@ -484,10 +489,18 @@ export function SuperadminPortal({
       .sort((a, b) => b.commissionsXof - a.commissionsXof);
   })();
 
+  const platformMarketplaceStats = computePlatformMarketplaceStats(db, 'all');
+  const platformStatsByEstablishment = new Map(
+    platformMarketplaceStats.rows.map((row) => [row.establishmentId, row])
+  );
+
   const activeOrgs = db.organizations.filter((o) => o.status === 'active').length;
   const pendingPayments = db.paymentRequests.filter((r) => r.status === 'pending').length;
   const pendingProducts = db.products.filter((p) => p.moderationStatus === 'pending').length;
-  const platformCommissions = db.orders.reduce((s, o) => s + o.platformCommissionXof, 0);
+  const platformCommissions = platformMarketplaceStats.totals.commissionXof;
+  const pendingPlatformReturns = (db.marketplaceReturns ?? []).filter(
+    (request) => request.status === 'pending'
+  ).length;
   const subscriptionMrr = db.organizations
     .filter((o) => o.subscriptionStatus === 'active')
     .reduce((s, o) => s + (db.plans.find((p) => p.id === o.subscriptionPlanId)?.monthlyPriceXof ?? 0), 0);
@@ -611,7 +624,11 @@ export function SuperadminPortal({
                   <ElevatedCard className="p-5">
                     <p className="text-xs text-ink">Commissions marketplace</p>
                     <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums">{formatXof(platformCommissions)}</p>
-                    <p className="mt-1 text-xs text-ink">Taux global : {db.platformSettings.marketplaceCommissionRate}%</p>
+                    <p className="mt-1 text-xs text-ink">
+                      Taux global : {db.platformSettings.marketplaceCommissionRate}% · Retours acceptés :{' '}
+                      {platformMarketplaceStats.totals.approvedReturns} (taux de retour{' '}
+                      {platformMarketplaceStats.totals.returnRatePercent} %) · {pendingPlatformReturns} en attente
+                    </p>
                   </ElevatedCard>
                   <ElevatedCard className="p-5" onClick={() => setSection('marketplace')}>
                     <p className="text-xs text-ink">Produits en modération</p>
@@ -1014,6 +1031,11 @@ export function SuperadminPortal({
                           <p className="font-bold text-sm">{row.estName}</p>
                           <p className="font-mono tabular-nums text-xs text-ink">
                             Commandes {formatXof(row.ordersXof)} · Commissions plateforme {formatXof(row.commissionsXof)}
+                            {' · Net vendeur '}
+                            {formatXof(platformStatsByEstablishment.get(row.establishmentId)?.vendorNetXof ?? 0)}
+                            {' · Retours acceptés '}
+                            {platformStatsByEstablishment.get(row.establishmentId)?.approvedReturns ?? 0} (
+                            {platformStatsByEstablishment.get(row.establishmentId)?.returnRatePercent ?? 0} %)
                           </p>
                         </div>
                         {pendingSettlements.length === 0 ? (
@@ -1091,6 +1113,49 @@ export function SuperadminPortal({
 
             {section === 'marketplace' && (
               <div className="space-y-8">
+                <ElevatedCard className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-bold">Marketplace — vue plateforme (net)</h3>
+                      <p className="text-xs text-ink mt-0.5">
+                        Totaux hors annulations et remboursements (retours acceptés), toutes périodes.
+                      </p>
+                    </div>
+                    <MotionButton
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const report = buildPlatformMarketplaceReportRows(platformMarketplaceStats);
+                        exportRowsToCsv(
+                          `hairycut-marketplace-plateforme-${todayIsoDate()}.csv`,
+                          report.headers,
+                          report.rows
+                        );
+                      }}
+                    >
+                      <Download className="w-3.5 h-3.5" /> Export CSV par salon
+                    </MotionButton>
+                  </div>
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                    <span>
+                      Ventes nettes : <strong>{formatXof(platformMarketplaceStats.totals.netSalesXof)}</strong>
+                    </span>
+                    <span>
+                      Commissions : <strong>{formatXof(platformMarketplaceStats.totals.commissionXof)}</strong>
+                    </span>
+                    <span>
+                      Net vendeurs : <strong>{formatXof(platformMarketplaceStats.totals.vendorNetXof)}</strong>
+                    </span>
+                    <span>
+                      Annulations : <strong>{platformMarketplaceStats.totals.cancelledCount}</strong>
+                    </span>
+                    <span>
+                      Retours acceptés : <strong>{platformMarketplaceStats.totals.approvedReturns}</strong> (taux{' '}
+                      {platformMarketplaceStats.totals.returnRatePercent} %)
+                    </span>
+                  </div>
+                </ElevatedCard>
+
                 {/* 1. Product validation queue & catalog */}
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">

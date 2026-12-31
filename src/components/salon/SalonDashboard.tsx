@@ -134,6 +134,12 @@ import { buildNetworkReportRows, computeNetworkStats, computeOperatorPerformance
 import { buildDailyRevenueSeries, computeForecast } from '../../domain/forecast';
 import { canTransitionSubOrder } from '../../domain/marketplaceOrders';
 import { listEstablishmentReturns } from '../../domain/marketplaceReturns';
+import {
+  buildMarketplaceStatsReportRows,
+  computeEstablishmentMarketplaceStats,
+  MARKETPLACE_STATS_PERIOD_LABELS_FR,
+  type MarketplaceStatsPeriod,
+} from '../../domain/marketplaceStats';
 import type { FeatureKey } from '../../types/domain';
 import { SalonCalendarView } from './SalonCalendarView';
 import { SalonFinanceView } from './SalonFinanceView';
@@ -258,6 +264,7 @@ export function SalonDashboard({
   const [orderBusy, setOrderBusy] = useState(false);
   const [cancelSubTargetId, setCancelSubTargetId] = useState<string | null>(null);
   const [returnRestockById, setReturnRestockById] = useState<Record<string, boolean>>({});
+  const [vendorStatsPeriod, setVendorStatsPeriod] = useState<MarketplaceStatsPeriod>('30d');
   // Re-render quand la classe .dark bascule sur <html> : les couleurs Recharts
   // lues via themeVar() suivent alors le thème actif (tokens --hc-chart-*).
   const [, setThemeTick] = useState(0);
@@ -635,6 +642,12 @@ export function SalonDashboard({
     () => listEstablishmentReturns(db, establishment.id, 'pending'),
     [db, establishment.id]
   );
+
+  const vendorStats = useMemo(
+    () => computeEstablishmentMarketplaceStats(db, establishment.id, vendorStatsPeriod),
+    [db, establishment.id, vendorStatsPeriod]
+  );
+  const vendorStatsDailyMax = Math.max(1, ...vendorStats.daily.map((d) => d.netSalesXof));
 
   const pendingSettlement = useMemo(
     () => collectPendingSettlementLocal(db, establishment.id),
@@ -1869,6 +1882,158 @@ export function SalonDashboard({
                     Soumettre un produit
                   </MotionButton>
                 </div>
+
+                <ElevatedCard className="p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-bold">Statistiques de ma boutique</h3>
+                      <p className="text-xs text-ink mt-0.5">
+                        Ventes nettes hors annulations et remboursements, retours et avis — période :{' '}
+                        {MARKETPLACE_STATS_PERIOD_LABELS_FR[vendorStats.period].toLowerCase()}.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(Object.keys(MARKETPLACE_STATS_PERIOD_LABELS_FR) as MarketplaceStatsPeriod[]).map(
+                        (periodKey) => (
+                          <MotionButton
+                            key={periodKey}
+                            size="sm"
+                            variant={vendorStatsPeriod === periodKey ? 'accent' : 'secondary'}
+                            onClick={() => setVendorStatsPeriod(periodKey)}
+                          >
+                            {MARKETPLACE_STATS_PERIOD_LABELS_FR[periodKey]}
+                          </MotionButton>
+                        )
+                      )}
+                      <MotionButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          const report = buildMarketplaceStatsReportRows(vendorStats);
+                          exportRowsToCsv(
+                            `hairycut-statistiques-boutique-${vendorStatsPeriod}-${todayIsoDate()}.csv`,
+                            report.headers,
+                            report.rows
+                          );
+                          onNotify('Statistiques boutique exportées en CSV.', 'success');
+                        }}
+                      >
+                        <Download className="w-3.5 h-3.5" /> Export CSV
+                      </MotionButton>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+                    {[
+                      { label: 'Ventes nettes', value: formatXof(vendorStats.netSalesXof) },
+                      { label: 'Net vendeur', value: formatXof(vendorStats.vendorNetXof) },
+                      { label: 'Commission plateforme', value: formatXof(vendorStats.commissionXof) },
+                      { label: 'Panier moyen', value: formatXof(vendorStats.averageBasketXof) },
+                      { label: 'Articles vendus', value: String(vendorStats.itemsSold) },
+                      { label: 'Sous-commandes vendues', value: String(vendorStats.soldSubOrders) },
+                    ].map((tile) => (
+                      <div key={tile.label} className="rounded-xl bg-surface px-4 py-3">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-muted">{tile.label}</p>
+                        <p className="mt-1 font-mono font-bold tabular-nums">{tile.value}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                    <span>
+                      Annulations : <strong>{vendorStats.cancelledCount}</strong> ({vendorStats.cancellationRatePercent} %)
+                    </span>
+                    <span>
+                      Retours acceptés : <strong>{vendorStats.returns.approved}</strong> — taux de retour{' '}
+                      <strong>{vendorStats.returnRatePercent} %</strong> ({vendorStats.deliveredEverCount} livrées)
+                    </span>
+                    <span>
+                      Remboursé : <strong>{formatXof(vendorStats.refundedXof)}</strong>
+                    </span>
+                    <span className={vendorStats.returns.pending > 0 ? 'text-warning font-semibold' : undefined}>
+                      En attente de décision : <strong>{vendorStats.returns.pending}</strong>
+                    </span>
+                    <span>
+                      Avis clients :{' '}
+                      <strong>
+                        {vendorStats.reviewCount > 0
+                          ? `${vendorStats.ratingAverage.toFixed(1).replace('.', ',')}/5`
+                          : '—'}
+                      </strong>{' '}
+                      ({vendorStats.reviewCount} avis)
+                    </span>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted mb-2">
+                      Ventes nettes quotidiennes — {vendorStats.daily[0]?.label ?? ''} →{' '}
+                      {vendorStats.daily[vendorStats.daily.length - 1]?.label ?? ''}
+                    </p>
+                    <div
+                      className="flex items-stretch gap-1 h-36 rounded-xl bg-surface px-3 pt-3 pb-2"
+                      role="img"
+                      aria-label={`Graphique des ventes nettes quotidiennes : ${formatXof(vendorStats.daily.reduce((sum, d) => sum + d.netSalesXof, 0))} sur la période affichée`}
+                    >
+                      {vendorStats.daily.map((day) => (
+                        <div
+                          key={day.date}
+                          className="flex-1 min-w-0 flex flex-col items-center justify-end"
+                          title={`${day.label} · Ventes nettes : ${formatXof(day.netSalesXof)} · ${day.subOrders} sous-commande(s)`}
+                        >
+                          <div className="flex-1 w-full flex items-end">
+                            <div
+                              className="w-full rounded-t-md bg-primary"
+                              style={{
+                                height: `${Math.max(2, Math.round((day.netSalesXof / vendorStatsDailyMax) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-xl bg-surface p-4">
+                      <p className="text-xs font-bold uppercase tracking-wide text-muted mb-2">Meilleures ventes</p>
+                      {vendorStats.topProducts.length === 0 ? (
+                        <p className="text-xs text-ink">Aucune vente nette sur la période.</p>
+                      ) : (
+                        <ul className="space-y-1.5 text-sm">
+                          {vendorStats.topProducts.slice(0, 5).map((product) => (
+                            <li key={product.productId} className="flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                {product.productName}
+                                <span className="text-muted"> · {product.qtySold} vendu(s)</span>
+                                {product.returnedQty > 0 && (
+                                  <span className="text-warning"> · {product.returnedQty} retourné(s)</span>
+                                )}
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums shrink-0">
+                                {formatXof(product.revenueXof)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="rounded-xl bg-surface p-4">
+                      <p className="text-xs font-bold uppercase tracking-wide text-muted mb-2">Motifs de retour fréquents</p>
+                      {vendorStats.topReturnReasons.length === 0 ? (
+                        <p className="text-xs text-ink">Aucun retour sur la période.</p>
+                      ) : (
+                        <ul className="space-y-1.5 text-sm">
+                          {vendorStats.topReturnReasons.slice(0, 5).map((entry) => (
+                            <li key={entry.reason} className="flex items-center justify-between gap-2">
+                              <span className="truncate">{entry.reason}</span>
+                              <span className="font-mono font-semibold tabular-nums shrink-0">× {entry.count}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </ElevatedCard>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {estProducts.map((p) => {
